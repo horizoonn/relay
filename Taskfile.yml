@@ -1,32 +1,24 @@
 version: "3"
 
 vars:
-  GOLANGCI_LINT_VERSION: "v2.13.2"
+  GOLANGCI_LINT_VERSION: "v2.14.0"
   BUF_VERSION: "v1.73.0"
   PROTOC_GEN_GO_VERSION: "v1.36.12"
   PROTOC_GEN_GO_GRPC_VERSION: "v1.6.2"
-  PROTOC_GEN_GRPC_GATEWAY_VERSION: "v2.30.0"
-  PROTOC_GEN_OPENAPIV2_VERSION: "v2.30.0"
 
-  GOOSE_VERSION: "v3.27.3"
   OGEN_VERSION: "v1.24.0"
   YQ_VERSION: "v4.53.6"
-  GRPCURL_VERSION: "v1.9.4"
-  ENVSUBST_VERSION: "v1.4.3"
   GOVULNCHECK_VERSION: "v1.8.0"
-  MOCKERY_VERSION: "v3.7.4"
+  ACTIONLINT_VERSION: "v1.7.12"
 
   BIN_DIR: "{{.ROOT_DIR}}/bin"
 
   GOLANGCI_LINT: "{{.BIN_DIR}}/golangci-lint"
   BUF: "{{.BIN_DIR}}/buf"
-  GOOSE: "{{.BIN_DIR}}/goose"
   OGEN: "{{.BIN_DIR}}/ogen"
   YQ: "{{.BIN_DIR}}/yq"
-  GRPCURL: "{{.BIN_DIR}}/grpcurl"
-  ENVSUBST: "{{.BIN_DIR}}/envsubst"
   GOVULNCHECK: "{{.BIN_DIR}}/govulncheck"
-  MOCKERY: "{{.BIN_DIR}}/mockery"
+  ACTIONLINT: "{{.BIN_DIR}}/actionlint"
 
   NODE_MODULES_DIR: "{{.ROOT_DIR}}/node_modules/.bin"
   REDOCLY: "{{.NODE_MODULES_DIR}}/redocly"
@@ -77,19 +69,21 @@ tasks:
             github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}}
         fi
 
-  tools:mockery:
+  tools:actionlint:
     cmds:
       - mkdir -p "{{.BIN_DIR}}"
       - |
-        if [ ! -x "{{.MOCKERY}}" ] || [ "$("{{.MOCKERY}}" version)" != "{{.MOCKERY_VERSION}}" ]; then
-          GOBIN="{{.BIN_DIR}}" go install github.com/vektra/mockery/v3@{{.MOCKERY_VERSION}}
+        if [ ! -x "{{.ACTIONLINT}}" ] ||
+          [ "$(go version -m "{{.ACTIONLINT}}" 2>/dev/null |
+            awk '$1 == "mod" && $2 == "github.com/rhysd/actionlint" { print $3 }')" != "{{.ACTIONLINT_VERSION}}" ]; then
+          GOBIN="{{.BIN_DIR}}" go install github.com/rhysd/actionlint/cmd/actionlint@{{.ACTIONLINT_VERSION}}
         fi
 
-  mocks:generate:
-    desc: Generate selected Identity unit-test mocks
-    deps: [tools:mockery]
+  lint:workflows:
+    desc: Lint GitHub Actions workflow files with actionlint
+    deps: [tools:actionlint]
     cmds:
-      - cd identity && GOWORK=off "{{.MOCKERY}}" --config ../.mockery.yml
+      - '"{{.ACTIONLINT}}"'
 
   tools:buf:
     cmds:
@@ -147,7 +141,6 @@ tasks:
     desc: Format all Go modules
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
         tool_ready=0
@@ -172,7 +165,6 @@ tasks:
     desc: Lint all Go modules
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
         ERR=0
@@ -201,7 +193,6 @@ tasks:
     desc: Run go vet in all non-empty Go modules
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
         for mod in {{.MODULES}}; do
@@ -217,7 +208,6 @@ tasks:
     desc: Run unit tests
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
         ERR=0
@@ -253,7 +243,6 @@ tasks:
     desc: Check formatting without changing files
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
         tool_ready=0
@@ -276,7 +265,6 @@ tasks:
     desc: Build all non-empty Go modules
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
         for mod in {{.MODULES}}; do
@@ -292,7 +280,6 @@ tasks:
     desc: Run race-enabled tests in non-empty Go modules
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
         for mod in {{.MODULES}}; do
@@ -427,7 +414,6 @@ tasks:
     desc: Run go mod tidy for all modules
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
 
@@ -443,7 +429,6 @@ tasks:
     desc: Check whether Go module metadata is tidy
     deps: [openapi:codegen]
     cmds:
-      - task: mocks:generate
       - |
         set -e
         for mod in {{.MODULES}}; do
@@ -562,11 +547,10 @@ tasks:
       - task: openapi:lint
 
   generate:
-    desc: Generate contracts and selected unit-test mocks
+    desc: Generate contracts
     cmds:
       - task: proto:generate
       - task: openapi:generate
-      - task: mocks:generate
 
   vuln:
     desc: Scan non-empty Go modules for known vulnerabilities
