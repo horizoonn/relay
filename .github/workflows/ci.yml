@@ -10,12 +10,17 @@ on:
       - main
 
   workflow_dispatch:
+    inputs:
+      public_fetch:
+        description: Test real outbound HTTPS and parser in the Processing runtime gate
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,6 +29,8 @@ jobs:
 
   test:
     uses: ./.github/workflows/test-reusable.yml
+    with:
+      public_fetch: ${{ github.event_name == 'workflow_dispatch' && inputs.public_fetch }}
 
   contracts:
     uses: ./.github/workflows/contracts-reusable.yml

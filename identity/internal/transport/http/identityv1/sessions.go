@@ -6,6 +6,7 @@ import (
 	"uuid"
 
 	wireuuid "github.com/google/uuid"
+
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
 

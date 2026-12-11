@@ -19,12 +19,13 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
-	"github.com/horizoonn/relay/platform/pkg/ratelimit"
-	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/ratelimit"
+	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 
 	"github.com/horizoonn/relay/identity/internal/password"
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"

@@ -6,9 +6,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/horizoonn/relay/platform/pkg/logger"
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
+
+	"github.com/horizoonn/relay/platform/pkg/logger"
 
 	smtpclient "github.com/horizoonn/relay/identity/internal/client/smtp"
 )

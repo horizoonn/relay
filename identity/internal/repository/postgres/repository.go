@@ -7,8 +7,9 @@ import (
 	"time"
 	"uuid"
 
-	platformpg "github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/jackc/pgx/v5"
+
+	platformpg "github.com/horizoonn/relay/platform/pkg/postgres"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/usecase/email"

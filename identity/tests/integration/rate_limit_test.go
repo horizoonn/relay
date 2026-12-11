@@ -14,9 +14,10 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/ratelimit"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/ratelimit"
 
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
 )

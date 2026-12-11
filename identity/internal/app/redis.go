@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	platformredis "github.com/horizoonn/relay/platform/pkg/redis"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+
+	platformredis "github.com/horizoonn/relay/platform/pkg/redis"
 
 	"github.com/horizoonn/relay/identity/internal/config"
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"

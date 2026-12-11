@@ -14,7 +14,6 @@ trap cleanup EXIT
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -keyout "$work_dir/server.key" -out "$work_dir/server.crt" >/dev/null 2>&1
-# Keep the production template; substitute only the unavailable test upstream.
 sed 's/set $content_upstream content:8080;/set $content_upstream 127.0.0.1:65535;/' \
   "$root_dir/deploy/proxy/default.conf.template" > "$work_dir/default.conf.template"
 

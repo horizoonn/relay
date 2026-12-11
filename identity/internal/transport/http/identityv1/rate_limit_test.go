@@ -11,9 +11,10 @@ import (
 	"time"
 	"uuid"
 
+	"go.uber.org/zap"
+
 	"github.com/horizoonn/relay/platform/pkg/ratelimit"
 	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
-	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/identity/internal/password"
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"

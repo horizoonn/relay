@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/caarlos0/env/v11"
+
 	"github.com/horizoonn/relay/platform/pkg/logger"
 	"github.com/horizoonn/relay/platform/pkg/postgres"
 )

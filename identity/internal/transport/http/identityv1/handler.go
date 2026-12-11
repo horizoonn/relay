@@ -6,12 +6,13 @@ import (
 	"net/http"
 	"net/netip"
 
+	"github.com/ogen-go/ogen/middleware"
+	"go.uber.org/zap"
+
 	"github.com/horizoonn/relay/platform/pkg/configval"
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
-	"github.com/ogen-go/ogen/middleware"
-	"go.uber.org/zap"
 )
 
 var (

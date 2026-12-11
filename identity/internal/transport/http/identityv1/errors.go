@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/ogen-go/ogen/ogenerrors"
+	"go.uber.org/zap"
+
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"github.com/horizoonn/relay/platform/pkg/logger"
 	"github.com/horizoonn/relay/platform/pkg/ratelimit"
 	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
-	"github.com/ogen-go/ogen/ogenerrors"
-	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"
