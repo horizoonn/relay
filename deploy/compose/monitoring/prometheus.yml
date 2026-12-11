@@ -16,3 +16,6 @@ scrape_configs:
   - job_name: processing
     static_configs:
       - targets: ["processing:8081"]
+  - job_name: delivery
+    static_configs:
+      - targets: ["delivery:9092"]

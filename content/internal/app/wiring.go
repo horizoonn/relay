@@ -141,6 +141,13 @@ func New(
 		}
 		a.processingAddress = cfg.ProcessingGRPC.Address
 	}
+	if cfg.DeliveryGRPC.Enabled {
+		a.deliveryServer, err = newDeliveryServer(cfg.DeliveryGRPC, repo, log)
+		if err != nil {
+			return nil, err
+		}
+		a.deliveryAddress = cfg.DeliveryGRPC.Address
+	}
 	if cfg.Outbox.Enabled {
 		publisher, err := kafka.NewPublisher(cfg.Outbox.Brokers)
 		if err != nil {

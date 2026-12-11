@@ -65,6 +65,8 @@ def main(publicfetch):
         settings.update(COMPOSE_PROJECT_NAME=project, POSTGRES_EXTERNAL_PORT="0",
                         KAFKA_EXTERNAL_PORT=str(kafka_port), CONTENT_HTTP_PORT="0",
                         RELAY_PROCESSING_TOKEN=secrets.token_hex(32),
+                        RELAY_DELIVERY_TOKEN=secrets.token_hex(32),
+                        DELIVERY_CURSOR_SIGNING_KEY=secrets.token_hex(32),
                         CONTENT_CURSOR_SIGNING_KEY=secrets.token_hex(32),
                         CONTENT_RATE_LIMIT_KEY=secrets.token_hex(32))
         for key in settings:
@@ -76,7 +78,7 @@ def main(publicfetch):
 
         override = work / "test.yml"
         lines = ["services:"]
-        for service in ("content", "processing"):
+        for service in ("content", "processing", "delivery"):
             prefix = service.upper() + "_"
             lines += [f"  {service}:", "    env_file: !reset []", "    environment:"]
             for key in (prefix + "DB", prefix + "APP_USER", prefix + "APP_PASSWORD"):
@@ -86,15 +88,16 @@ def main(publicfetch):
                     lines.append(f"      {key}: {json.dumps(settings[key])}")
                 lines += ["    ports: !override",
                           f'      - "127.0.0.1:{content_port}:8080"',
-                          f'      - "127.0.0.1:{metrics_port}:9092"',
-                          "    volumes: !override",
-                          f"      - {json.dumps(str(public) + ':/run/keys/identity-public.pem:ro')}"]
+                          f'      - "127.0.0.1:{metrics_port}:9092"']
+            if service in ("content", "delivery"):
+                lines += ["    volumes: !override", f"      - {json.dumps(str(public) + ':/run/keys/identity-public.pem:ro')}"]
             if service == "processing":
                 lines += ["    ports: !override", f'      - "127.0.0.1:{processing_port}:8081"']
         lines += ["  kafka:", "    environment:", '      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"']
         override.write_text("\n".join(lines) + "\n")
         base = ["docker", "compose", "--env-file", str(envfile), "-f", str(ROOT / "compose.yml"), "-f", str(override)]
-        command = [*base, "-f", str(ROOT / "deploy/compose/processing/local.yml"), "--profile", "processing"]
+        command = [*base, "-f", str(ROOT / "deploy/compose/processing/local.yml"),
+                   "-f", str(ROOT / "deploy/compose/delivery/local.yml"), "--profile", "processing", "--profile", "delivery"]
 
         def compose(*args):
             return run([*command, *args], cwd=ROOT, env=env)

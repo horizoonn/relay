@@ -23,6 +23,8 @@ vars:
   CONTENT_OPENAPI_BUNDLE: "{{.ROOT_DIR}}/shared/api/bundles/content.openapi.v1.bundle.yaml"
   IDENTITY_OPENAPI_SOURCE: "{{.ROOT_DIR}}/shared/api/identity/v1/identity.openapi.yaml"
   IDENTITY_OPENAPI_BUNDLE: "{{.ROOT_DIR}}/shared/api/bundles/identity.openapi.v1.bundle.yaml"
+  DELIVERY_OPENAPI_SOURCE: "{{.ROOT_DIR}}/shared/api/delivery/v1/delivery.openapi.yaml"
+  DELIVERY_OPENAPI_BUNDLE: "{{.ROOT_DIR}}/shared/api/bundles/delivery.openapi.v1.bundle.yaml"
 
   ENVDIR: "{{.ROOT_DIR}}/deploy/env"
   COMPOSE_FILE: "{{.ROOT_DIR}}/compose.yml"
@@ -145,7 +147,6 @@ tasks:
       - |
         set -e
         for mod in {{.MODULES}}; do
-          if [ -z "$(find "$mod" -name '*.go' -print -quit)" ]; then continue; fi
           echo "Formatting $mod"
           (cd "$mod" && "{{.GOLANGCI_LINT}}" fmt --config="../.golangci.yml" ./...)
         done
@@ -157,7 +158,6 @@ tasks:
       - |
         set -e
         for mod in {{.MODULES}}; do
-          if [ -z "$(find "$mod" -name '*.go' -print -quit)" ]; then continue; fi
           (cd "$mod" && "{{.GOLANGCI_LINT}}" fmt --diff --config="../.golangci.yml" ./...)
         done
 
@@ -169,7 +169,6 @@ tasks:
         set -e
         ERR=0
         for mod in {{.MODULES}}; do
-          if [ -z "$(find "$mod" -name '*.go' -print -quit)" ]; then continue; fi
           echo "Linting $mod"
           (cd "$mod" && "{{.GOLANGCI_LINT}}" run --config="../.golangci.yml" ./...) || ERR=1
         done
@@ -182,7 +181,6 @@ tasks:
       - |
         set -e
         for mod in {{.MODULES}}; do
-          if [ -z "$(find "$mod" -name '*.go' -print -quit)" ]; then continue; fi
           echo "Vetting $mod"
           (cd "$mod" && GOWORK=off go vet ./...)
         done
@@ -193,7 +191,7 @@ tasks:
     cmds:
       - |
         set -e
-        for mod in content identity processing; do
+        for mod in content delivery identity processing; do
           echo "Vetting $mod (integration, component)"
           (cd "$mod" && GOWORK=off go vet -tags=integration ./tests/integration/...)
           (cd "$mod" && GOWORK=off go vet -tags=component ./tests/component/...)
@@ -211,7 +209,6 @@ tasks:
         set -e
         ERR=0
         for mod in {{.MODULES}}; do
-          if [ -z "$(find "$mod" -name '*.go' -print -quit)" ]; then continue; fi
           echo "Testing $mod"
           (cd "$mod" && GOWORK=off go test ./...) || ERR=1
         done
@@ -232,7 +229,6 @@ tasks:
       - |
         set -e
         for mod in {{.MODULES}}; do
-          if [ -z "$(find "$mod" -name '*.go' -print -quit)" ]; then continue; fi
           echo "Building $mod"
           (cd "$mod" && GOWORK=off go build ./...)
         done
@@ -244,28 +240,28 @@ tasks:
       - |
         set -e
         for mod in {{.MODULES}}; do
-          if [ -z "$(find "$mod" -name '*.go' -print -quit)" ]; then continue; fi
           echo "Race testing $mod"
           (cd "$mod" && GOWORK=off go test -race -shuffle=on ./...)
         done
 
   test:integration:
-    desc: Run integration tests for SERVICE=content|identity|processing (default content)
+    desc: Run integration tests for SERVICE=content|identity|processing|delivery (default content)
     vars:
       SERVICE: '{{.SERVICE | default "content"}}'
     preconditions:
       - sh: |
           case "{{.SERVICE}}" in
             content) test -n "${RELAY_CONTENT_TEST_DATABASE_URL:-}" ;;
+            delivery) test -n "${RELAY_DELIVERY_TEST_DATABASE_URL:-}" ;;
             identity) test -n "${RELAY_IDENTITY_TEST_DATABASE_URL:-}" ;;
             processing) test -n "${RELAY_PROCESSING_TEST_DATABASE_URL:-}" ;;
             *) exit 1 ;;
           esac
-        msg: "Choose SERVICE=content|identity|processing and set its RELAY_*_TEST_DATABASE_URL"
+        msg: "Choose SERVICE=content|identity|processing|delivery and set its RELAY_*_TEST_DATABASE_URL"
     cmds:
       - |
         case "{{.SERVICE}}" in
-          content|identity) task openapi:codegen ;;
+          content|identity|delivery) task openapi:codegen ;;
         esac
       - cd {{.SERVICE}} && GOWORK=off go test -race -tags=integration -count=1 ./tests/integration/...
 
@@ -283,7 +279,7 @@ tasks:
         -run '^TestSearchPerformance$' -count=1 -v -timeout=15m ./tests/integration/...
 
   test:component:
-    desc: Run component tests for SERVICE=content|identity|processing (default content)
+    desc: Run component tests for SERVICE=content|identity|processing|delivery (default content)
     vars:
       SERVICE: '{{.SERVICE | default "content"}}'
       TAGS: '{{.TAGS | default "component"}}'
@@ -292,26 +288,33 @@ tasks:
       - sh: |
           case "{{.SERVICE}}" in
             content) test -n "${RELAY_CONTENT_TEST_DATABASE_URL:-}" ;;
+            delivery) test -n "${RELAY_DELIVERY_TEST_DATABASE_URL:-}" && test -n "${RELAY_DELIVERY_TEST_KAFKA_BROKERS:-}" ;;
             identity) test -n "${RELAY_IDENTITY_TEST_DATABASE_URL:-}" ;;
             processing) test -n "${RELAY_PROCESSING_TEST_DATABASE_URL:-}" && test -n "${RELAY_PROCESSING_TEST_KAFKA_BROKERS:-}" ;;
             *) exit 1 ;;
           esac
-        msg: "Choose SERVICE=content|identity|processing and set its RELAY_*_TEST_DATABASE_URL; Processing also needs its Kafka address"
+        msg: "Choose SERVICE=content|identity|processing|delivery and set its RELAY_*_TEST_DATABASE_URL; Processing and Delivery also need their Kafka address"
     cmds:
       - |
         case "{{.SERVICE}}" in
-          content|identity) task openapi:codegen ;;
+          content|identity|delivery) task openapi:codegen ;;
         esac
       - cd {{.SERVICE}} && GOWORK=off go test -race -tags={{.TAGS}} -run '{{.RUN}}' -count=1 ./tests/component/...
 
   test:db:
-    desc: Run integration/component suites on isolated PostgreSQL, Kafka, Redis and Mailpit (SERVICE=all|processing|content|identity)
+    desc: Run integration/component suites on isolated PostgreSQL, Kafka, Redis and Mailpit (SERVICE=all|processing|content|identity|delivery)
     vars:
       SERVICE: '{{.SERVICE | default "all"}}'
       PUBLIC_FETCH: '{{.PUBLIC_FETCH | default "false"}}'
     deps: [env:init]
     cmds:
       - bash "{{.ROOT_DIR}}/scripts/test-db.sh" "{{.SERVICE}}" "{{.PUBLIC_FETCH}}"
+
+  test:e2e:delivery:
+    desc: Run Delivery offline and reconnect scenarios on the isolated HTTPS stack
+    deps: [env:init]
+    cmds:
+      - python3 tests/e2e/identity_test.py --delivery
 
   test:e2e:
     desc: Run Identity and Content HTTPS scenarios on isolated Compose stacks
@@ -410,6 +413,7 @@ tasks:
     cmds:
       - '"{{.REDOCLY}}" lint "{{.CONTENT_OPENAPI_SOURCE}}"'
       - '"{{.REDOCLY}}" lint "{{.IDENTITY_OPENAPI_SOURCE}}"'
+      - '"{{.REDOCLY}}" lint "{{.DELIVERY_OPENAPI_SOURCE}}"'
 
   openapi:bundle:
     desc: Bundle OpenAPI source contracts for generation and distribution
@@ -418,6 +422,7 @@ tasks:
       - mkdir -p "{{.ROOT_DIR}}/shared/api/bundles"
       - '"{{.REDOCLY}}" bundle "{{.CONTENT_OPENAPI_SOURCE}}" --output "{{.CONTENT_OPENAPI_BUNDLE}}"'
       - '"{{.REDOCLY}}" bundle "{{.IDENTITY_OPENAPI_SOURCE}}" --output "{{.IDENTITY_OPENAPI_BUNDLE}}"'
+      - '"{{.REDOCLY}}" bundle "{{.DELIVERY_OPENAPI_SOURCE}}" --output "{{.DELIVERY_OPENAPI_BUNDLE}}"'
 
   openapi:generate:
     desc: Generate Go code from bundled OpenAPI contracts
@@ -431,13 +436,15 @@ tasks:
     sources:
       - shared/api/bundles/content.openapi.v1.bundle.yaml
       - shared/api/bundles/identity.openapi.v1.bundle.yaml
+      - shared/api/bundles/delivery.openapi.v1.bundle.yaml
     generates:
       - shared/pkg/openapi/content/v1/oas_server_gen.go
       - shared/pkg/openapi/identity/v1/oas_server_gen.go
+      - shared/pkg/openapi/delivery/v1/oas_server_gen.go
     cmds:
       - |
         set -e
-        for bundle in "{{.CONTENT_OPENAPI_BUNDLE}}" "{{.IDENTITY_OPENAPI_BUNDLE}}"; do
+        for bundle in "{{.CONTENT_OPENAPI_BUNDLE}}" "{{.IDENTITY_OPENAPI_BUNDLE}}" "{{.DELIVERY_OPENAPI_BUNDLE}}"; do
           target=$("{{.YQ}}" e '."x-ogen".target' "$bundle")
           package=$("{{.YQ}}" e '."x-ogen".package' "$bundle")
           if [ -z "$target" ] || [ "$target" = "null" ] || [ -z "$package" ] || [ "$package" = "null" ]; then
@@ -471,7 +478,6 @@ tasks:
       - |
         set -e
         for mod in {{.MODULES}}; do
-          if [ -z "$(find "$mod" -name '*.go' -print -quit)" ]; then continue; fi
           echo "Scanning $mod"
           (cd "$mod" && GOWORK=off "{{.GOVULNCHECK}}" ./...)
         done
@@ -566,12 +572,13 @@ tasks:
       - "{{.COMPOSE}} --profile mail up -d --build --wait --wait-timeout 180 identity mailpit"
 
   workflow:up:
-    desc: Build and start Processing with the authenticated Content RPC listener
+    desc: Build and start Processing and Delivery with both authenticated Content RPC listeners
     deps: [infra:config]
     cmds:
       - >-
         {{.COMPOSE}} -f "{{.ROOT_DIR}}/deploy/compose/processing/local.yml"
-        --profile processing up -d --build --wait --wait-timeout 180 redis content processing
+        -f "{{.ROOT_DIR}}/deploy/compose/delivery/local.yml"
+        --profile processing --profile delivery up -d --build --wait --wait-timeout 180 redis content processing delivery
 
   monitoring:up:
     desc: Start Prometheus for the local Relay stack
@@ -583,7 +590,7 @@ tasks:
     desc: Stop the local stack without deleting persisted data
     deps: [env:init]
     cmds:
-      - "{{.COMPOSE}} --profile gateway --profile mail --profile processing --profile monitoring down --remove-orphans"
+      - "{{.COMPOSE}} --profile gateway --profile mail --profile processing --profile delivery --profile monitoring down --remove-orphans"
 
   compose:test:
     desc: Start an isolated stack and verify bootstrap and migrations twice

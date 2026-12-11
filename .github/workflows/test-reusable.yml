@@ -90,6 +90,7 @@ jobs:
     outputs:
       processing: ${{ steps.changes.outputs.processing }}
       https: ${{ steps.changes.outputs.https }}
+      delivery: ${{ steps.changes.outputs.delivery }}
 
     steps:
       - name: Checkout PR merge commit
@@ -108,7 +109,7 @@ jobs:
         run: |
           if [[ "$EVENT_NAME" != pull_request || -z "$BASE_SHA" ]] ||
              ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            printf '%s\n' processing=true https=true >> "$GITHUB_OUTPUT"
+            printf '%s\n' processing=true https=true delivery=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -126,6 +127,7 @@ jobs:
           )
           https_tests=(
             tests/e2e/identity_test.py
+            tests/e2e/delivery_scenario.py
           )
 
           select_scenario() {
@@ -140,8 +142,9 @@ jobs:
           }
 
           {
-            select_scenario processing processing content tests/e2e/processing_test.py
+            select_scenario processing processing content delivery tests/e2e/processing_test.py
             select_scenario https identity content "${https_tests[@]}"
+            select_scenario delivery identity content delivery "${https_tests[@]}"
           } >> "$GITHUB_OUTPUT"
 
   processing-runtime:
@@ -187,3 +190,24 @@ jobs:
 
       - name: Run Identity, Content and Account HTTPS E2E checks
         run: task test:e2e
+
+  delivery-runtime:
+    name: Delivery HTTPS and SSE
+    needs: e2e-changes
+    if: needs.e2e-changes.outputs.delivery == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Task
+        uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run Delivery HTTPS checks
+        run: task test:e2e:delivery

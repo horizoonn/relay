@@ -31,6 +31,14 @@ COPY platform/go.* ./platform/
 COPY shared/go.* ./shared/
 RUN cd delivery && GOWORK=off go mod download
 
+COPY shared/api/bundles/delivery.openapi.v1.bundle.yaml ./shared/api/bundles/delivery.openapi.v1.bundle.yaml
+
+ARG OGEN_VERSION=v1.24.0
+RUN cd shared && GOWORK=off go run github.com/ogen-go/ogen/cmd/ogen@${OGEN_VERSION} \
+    --target ./pkg/openapi/delivery/v1 \
+    --package deliveryapi \
+    --clean ./api/bundles/delivery.openapi.v1.bundle.yaml
+
 COPY delivery ./delivery
 COPY platform ./platform
 COPY shared ./shared

@@ -22,6 +22,9 @@ func (c Config) Validate() error {
 	if err := c.ProcessingGRPC.validate(); err != nil {
 		return fmt.Errorf("validate processing gRPC config: %w", err)
 	}
+	if err := c.DeliveryGRPC.validate(); err != nil {
+		return fmt.Errorf("validate Delivery gRPC config: %w", err)
+	}
 	if err := c.HTTP.validate(); err != nil {
 		return fmt.Errorf("validate HTTP config: %w", err)
 	}

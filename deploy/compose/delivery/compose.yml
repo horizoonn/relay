@@ -1,4 +1,43 @@
 services:
+  delivery:
+    profiles: [delivery]
+    build:
+      context: ../../..
+      dockerfile: delivery/Dockerfile
+      target: runtime
+    env_file:
+      - ../../env/delivery.env
+    environment:
+      DELIVERY_DB_HOST: postgres
+      DELIVERY_DB_PORT: "5432"
+      DELIVERY_HTTP_ADDR: ":8080"
+      DELIVERY_METRICS_ADDR: ":9092"
+      DELIVERY_CONTENT_GRPC_ADDR: content:9091
+      DELIVERY_KAFKA_BROKERS: kafka:${KAFKA_INTERNAL_PORT}
+      DELIVERY_ALLOWED_ORIGIN: ${DELIVERY_ALLOWED_ORIGIN:-https://localhost}
+      DELIVERY_ACCESS_PUBLIC_KEY_FILES: ${DELIVERY_ACCESS_PUBLIC_KEY_FILES:-local-1=/run/keys/identity-public.pem}
+      RELAY_DELIVERY_TOKEN: ""
+      DELIVERY_MIGRATOR_USER: ""
+      DELIVERY_MIGRATOR_PASSWORD: ""
+    volumes:
+      - ../../identity/keys/public.pem:/run/keys/identity-public.pem:ro
+    depends_on:
+      delivery-migrate:
+        condition: service_completed_successfully
+      content:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /app/delivery, health]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - relay-net
+
   delivery-migrate:
     build:
       context: ../../..

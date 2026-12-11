@@ -1,0 +1,373 @@
+openapi: 3.0.3
+info:
+  title: Relay Delivery API
+  version: 1.0.0
+servers:
+  - url: /
+security:
+  - accessCookie: []
+x-ogen:
+  target: ./shared/pkg/openapi/delivery/v1
+  package: deliveryapi
+  clean: true
+paths:
+  /api/v1/delivery/clients:
+    post:
+      operationId: registerClient
+      summary: Register a client.
+      description: An account may have up to 20 active registrations. Revoke an existing client to free a slot.
+      security:
+        - accessCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterClient'
+      responses:
+        '201':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisteredClient'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    get:
+      operationId: listClients
+      summary: List clients.
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientList'
+        '401':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/delivery/clients/{client_id}:
+    delete:
+      operationId: revokeClient
+      summary: Revoke client.
+      security:
+        - accessCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/ClientID'
+      responses:
+        '204':
+          description: Action completed.
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/delivery/deliveries:
+    post:
+      operationId: sendDelivery
+      summary: Send delivery.
+      security:
+        - accessCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Send'
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/delivery/clients/{client_id}/events:
+    get:
+      operationId: streamEvents
+      summary: Subscribe to delivery notifications.
+      description: |
+        Open a same-origin EventSource using the access cookie. Read the inbox on open,
+        on reconnect and on each delivery_pending event. The event data is a JSON object
+        with a delivery_id hint. Events can be repeated or coalesced. The inbox is
+        authoritative, and the stream has no Last-Event-ID replay.
+        The stream closes when the access token expires or the client registration is
+        revoked. Refresh access and reconnect with an active registration.
+      parameters:
+        - $ref: '#/components/parameters/ClientID'
+      responses:
+        '200':
+          description: SSE stream with delivery_pending events and keepalive comments.
+          content:
+            text/event-stream:
+              x-ogen-raw-response: true
+              schema:
+                type: string
+              example: |
+                event: delivery_pending
+                data: {"delivery_id":"7d94be2a-5e95-4b04-9b29-d299ea72e3b3"}
+
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/delivery/clients/{client_id}/inbox:
+    get:
+      operationId: listInbox
+      summary: List inbox.
+      description: |
+        Content filters unavailable Items after Delivery reads a page. A page may contain
+        no deliveries and still have a next_cursor. Continue until next_cursor is absent.
+        Use each cursor only for the same registered client and the same account.
+      parameters:
+        - $ref: '#/components/parameters/ClientID'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Inbox'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/delivery/clients/{client_id}/inbox/{delivery_id}/ack:
+    post:
+      operationId: ackDelivery
+      summary: Ack delivery.
+      security:
+        - accessCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/ClientID'
+        - $ref: '#/components/parameters/DeliveryID'
+      responses:
+        '204':
+          description: Action completed.
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/delivery/clients/{client_id}/inbox/{delivery_id}/dismiss:
+    post:
+      operationId: dismissDelivery
+      summary: Dismiss delivery.
+      security:
+        - accessCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/ClientID'
+        - $ref: '#/components/parameters/DeliveryID'
+      responses:
+        '204':
+          description: Action completed.
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+components:
+  responses:
+    Problem:
+      description: Request failed.
+      headers:
+        X-Request-Id:
+          description: Request identifier for diagnostics. Matches request_id in the body.
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  securitySchemes:
+    accessCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-relay_access
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-Csrf-Token
+  parameters:
+    ClientID:
+      name: client_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    DeliveryID:
+      name: delivery_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 128}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque token from the preceding inbox page for this client.
+      schema: {type: string, minLength: 1, maxLength: 512}
+  schemas:
+    RegisterClient:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+    RegisteredClient:
+      type: object
+      required: [client_id, name, registered_at]
+      properties:
+        client_id: {type: string, format: uuid}
+        name: {type: string}
+        registered_at: {type: string, format: date-time}
+    ClientList:
+      type: object
+      required: [clients]
+      properties:
+        clients:
+          type: array
+          items:
+            $ref: '#/components/schemas/RegisteredClient'
+    Send:
+      type: object
+      additionalProperties: false
+      required: [item_id, target_client_id]
+      properties:
+        item_id: {type: string, format: uuid}
+        target_client_id: {type: string, format: uuid}
+    Receipt:
+      type: object
+      required: [delivery_id]
+      properties:
+        delivery_id: {type: string, format: uuid}
+    Inbox:
+      type: object
+      required: [deliveries]
+      properties:
+        deliveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/InboxEntry'
+        next_cursor:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Continue when present, even when deliveries is empty.
+    InboxEntry:
+      type: object
+      required: [delivery_id, item_id, source_type, state, created_at]
+      properties:
+        delivery_id: {type: string, format: uuid}
+        item_id: {type: string, format: uuid}
+        source_type: {type: string, enum: [url, text]}
+        display_title: {type: string}
+        state: {type: string, enum: [pending, received]}
+        created_at: {type: string, format: date-time}
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, status, code, title, detail, request_id]
+      properties:
+        type: {type: string, format: uri, example: 'urn:relay:problem:invalid-request'}
+        status: {type: integer, minimum: 400, maximum: 599}
+        code:
+          type: string
+          enum:
+            - INVALID_REQUEST
+            - UNAUTHENTICATED
+            - FORBIDDEN
+            - NOT_FOUND
+            - ROUTE_NOT_FOUND
+            - METHOD_NOT_ALLOWED
+            - INVALID_TRANSITION
+            - CLIENT_LIMIT_REACHED
+            - IDEMPOTENCY_KEY_REUSED
+            - SERVICE_UNAVAILABLE
+            - PAYLOAD_TOO_LARGE
+            - UNSUPPORTED_MEDIA_TYPE
+            - TOO_MANY_REQUESTS
+            - INTERNAL_ERROR
+        title: {type: string, minLength: 1, maxLength: 128}
+        detail: {type: string, minLength: 1, maxLength: 1024}
+        request_id: {type: string, minLength: 1, maxLength: 128}

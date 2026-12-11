@@ -16,6 +16,7 @@ type Config struct {
 	ProcessingRetentionEnabled bool `env:"PROCESSING_RETENTION_ENABLED" envDefault:"false"`
 	Outbox                     OutboxConfig
 	ProcessingGRPC             GRPCServerConfig `envPrefix:"PROCESSING_GRPC_"`
+	DeliveryGRPC               GRPCServerConfig `envPrefix:"DELIVERY_GRPC_"`
 	Log                        logger.Config
 	App                        AppConfig
 	HTTP                       HTTPConfig
@@ -71,6 +72,7 @@ type RateLimitConfig struct {
 func Load() (Config, error) {
 	cfg := Config{
 		ProcessingGRPC: GRPCServerConfig{Address: ":9090"},
+		DeliveryGRPC:   GRPCServerConfig{Address: ":9091"},
 		Log: logger.Config{
 			ServiceName: "content",
 		},
