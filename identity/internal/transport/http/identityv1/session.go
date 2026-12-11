@@ -7,13 +7,21 @@ import (
 	wireuuid "github.com/google/uuid"
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
-	identityapi "github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
 
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
 	"github.com/horizoonn/relay/identity/internal/usecase/session"
 )
 
 type accessKey struct{}
+
+func accessFromContext(ctx context.Context) (accessjwt.Access, error) {
+	access, ok := ctx.Value(accessKey{}).(accessjwt.Access)
+	if !ok {
+		return accessjwt.Access{}, session.ErrUnauthenticated
+	}
+	return access, nil
+}
 
 func (h *Handler) HandleAccessCookie(
 	ctx context.Context,
@@ -36,9 +44,9 @@ func (h *Handler) HandleAccessCookie(
 }
 
 func (h *Handler) GetCurrentSession(ctx context.Context) (identityapi.GetCurrentSessionRes, error) {
-	access, ok := ctx.Value(accessKey{}).(accessjwt.Access)
-	if !ok {
-		return nil, session.ErrUnauthenticated
+	access, err := accessFromContext(ctx)
+	if err != nil {
+		return nil, err
 	}
 	current, err := h.sessions.GetCurrent(ctx, access.UserID, access.SessionID)
 	if err != nil {
@@ -55,5 +63,48 @@ func (h *Handler) GetCurrentSession(ctx context.Context) (identityapi.GetCurrent
 			AccessExpiresAt:  access.ExpiresAt,
 			SessionExpiresAt: current.Session.ExpiresAt.Truncate(time.Second),
 		},
+	}, nil
+}
+
+func (h *Handler) Refresh(
+	ctx context.Context,
+	params identityapi.RefreshParams,
+) (identityapi.RefreshRes, error) {
+	refreshToken, _ := params.SecureRelayRefresh.Get()
+	csrfToken, _ := params.HostRelayCsrf.Get()
+	result, err := h.sessions.Refresh(ctx, refreshToken, csrfToken)
+	if err != nil {
+		return nil, err
+	}
+	return &identityapi.LoginSessionHeaders{
+		XRequestID: httpmiddleware.RequestID(ctx),
+		SetCookie: sessionCookies(
+			result.AccessToken,
+			result.RefreshToken,
+			csrfToken,
+			result.AccessExpiresAt,
+			result.SessionExpiresAt,
+		),
+		Response: identityapi.LoginSession{
+			UserID:           wireuuid.UUID(result.UserID),
+			SessionID:        wireuuid.UUID(result.SessionID),
+			AccessExpiresAt:  result.AccessExpiresAt,
+			SessionExpiresAt: result.SessionExpiresAt.Truncate(time.Second),
+		},
+	}, nil
+}
+
+func (h *Handler) Logout(
+	ctx context.Context,
+	params identityapi.LogoutParams,
+) (identityapi.LogoutRes, error) {
+	refreshToken, _ := params.SecureRelayRefresh.Get()
+	csrfToken, _ := params.HostRelayCsrf.Get()
+	if err := h.sessions.Logout(ctx, refreshToken, csrfToken); err != nil {
+		return nil, err
+	}
+	return &identityapi.LogoutNoContent{
+		XRequestID: httpmiddleware.RequestID(ctx),
+		SetCookie:  clearSessionCookies(),
 	}, nil
 }

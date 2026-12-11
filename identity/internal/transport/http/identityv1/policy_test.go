@@ -5,10 +5,16 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
+
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
 )
 
 func TestOperationPolicy(t *testing.T) {
+	server, err := identityapi.NewServer(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		method  string
 		path    string
@@ -66,25 +72,29 @@ func TestOperationPolicy(t *testing.T) {
 		{
 			method:  http.MethodDelete,
 			path:    "/api/v1/auth/sessions",
-			scope:   "",
 			browser: browserManagement,
 		},
 		{
 			method:  http.MethodDelete,
 			path:    "/api/v1/auth/sessions/example",
-			scope:   "",
 			browser: browserManagement,
+		},
+		{
+			method:  http.MethodDelete,
+			path:    "/api/v1/auth/sessions/example/extra",
+			scope:   "",
+			browser: browserNone,
 		},
 		{
 			method:  http.MethodGet,
 			path:    "/api/v1/auth/session",
-			scope:   "",
+			scope:   identitylimit.ReadUser,
 			browser: browserRead,
 		},
 		{
 			method:  http.MethodGet,
 			path:    "/api/v1/auth/sessions",
-			scope:   "",
+			scope:   identitylimit.ReadUser,
 			browser: browserRead,
 		},
 		{
@@ -102,7 +112,7 @@ func TestOperationPolicy(t *testing.T) {
 	} {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			request := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
-			policy := policyFor(request)
+			policy := requestPolicy(server, request)
 			if policy.scope != tc.scope || policy.browser != tc.browser {
 				t.Fatalf("policy=%+v", policy)
 			}

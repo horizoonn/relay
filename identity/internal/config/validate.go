@@ -3,12 +3,11 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/horizoonn/relay/platform/pkg/configval"
 )
 
 func (c Config) Validate() error {
@@ -47,13 +46,17 @@ func (c SigningConfig) validate() error {
 		strings.ContainsAny(c.KeyID, "\r\n\x00") {
 		return errors.New("identity signing key file and a valid key ID are required")
 	}
+	if len(c.PublicKeyFiles) == 0 {
+		return nil
+	}
 	if len(c.PublicKeyFiles) > 7 {
 		return errors.New("at most seven previous public keys may be configured")
 	}
-	for keyID, path := range c.PublicKeyFiles {
-		if keyID == "" || keyID == c.KeyID || path == "" {
-			return errors.New("previous public keys require distinct key IDs and file paths")
-		}
+	if _, duplicate := c.PublicKeyFiles[c.KeyID]; duplicate {
+		return errors.New("previous public keys require distinct key IDs and file paths")
+	}
+	if err := configval.PublicKeyFiles(c.PublicKeyFiles); err != nil {
+		return fmt.Errorf("previous public keys: %w", err)
 	}
 	return nil
 }
@@ -65,22 +68,16 @@ func (c HTTPConfig) validate() error {
 	if len(c.CursorSigningKey) < 32 {
 		return errors.New("IDENTITY_CURSOR_SIGNING_KEY must contain at least 32 bytes")
 	}
-	_, port, err := net.SplitHostPort(c.Address)
-	if err != nil {
-		return errors.New("IDENTITY_HTTP_ADDR must contain a host and numeric port")
+	if err := configval.ListenAddr(c.Address); err != nil {
+		return fmt.Errorf("IDENTITY_HTTP_ADDR: %w", err)
 	}
-	if _, parseErr := strconv.ParseUint(port, 10, 16); parseErr != nil {
-		return errors.New("IDENTITY_HTTP_ADDR must contain a numeric port")
+	if c.MetricsAddress != "" {
+		if err := configval.ListenAddr(c.MetricsAddress); err != nil {
+			return fmt.Errorf("IDENTITY_METRICS_ADDR: %w", err)
+		}
 	}
-	return validateHTTPSOrigin(c.AllowedOrigin)
-}
-
-func validateHTTPSOrigin(value string) error {
-	origin, err := url.Parse(value)
-	if err != nil || origin == nil || origin.Scheme != "https" || origin.Hostname() == "" ||
-		origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery ||
-		origin.Fragment != "" || origin.Opaque != "" || origin.String() != value {
-		return errors.New("IDENTITY_ALLOWED_ORIGIN must be an HTTPS origin")
+	if err := configval.HTTPSOrigin(c.AllowedOrigin); err != nil {
+		return fmt.Errorf("IDENTITY_ALLOWED_ORIGIN: %w", err)
 	}
 	return nil
 }

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 
-	identityapi "github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
 )
 
 func clientIP(r *http.Request, trusted []netip.Prefix) (string, error) {
@@ -36,9 +36,13 @@ func clientIP(r *http.Request, trusted []netip.Prefix) (string, error) {
 	return address.String(), nil
 }
 
-func (h *Handler) limitRequests(next http.Handler, trusted []netip.Prefix) http.Handler {
+func (h *Handler) limitRequests(
+	server *identityapi.Server,
+	next http.Handler,
+	trusted []netip.Prefix,
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		scope := policyFor(r).scope
+		scope := requestPolicy(server, r).scope
 		if scope == "" {
 			next.ServeHTTP(w, r)
 			return

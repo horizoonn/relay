@@ -8,19 +8,19 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/horizoonn/relay/platform/pkg/httpmetrics"
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/httpprobe"
+	platformpg "github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
+	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 
 	smtpclient "github.com/horizoonn/relay/identity/internal/client/smtp"
 	"github.com/horizoonn/relay/identity/internal/config"
-	"github.com/horizoonn/relay/identity/internal/mailcipher"
 	"github.com/horizoonn/relay/identity/internal/password"
-	tokenrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/accounttoken"
-	emailrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/emailjob"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	identityhttp "github.com/horizoonn/relay/identity/internal/transport/http/identityv1"
 	"github.com/horizoonn/relay/identity/internal/usecase/account"
 	"github.com/horizoonn/relay/identity/internal/usecase/auth"
@@ -28,7 +28,16 @@ import (
 	"github.com/horizoonn/relay/identity/internal/usecase/session"
 )
 
-//nolint:cyclop // Straight-line composition keeps dependency ownership and startup cleanup visible.
+const defaultQueryTimeout = 5 * time.Second
+
+type wiredUseCases struct {
+	auth     *auth.Service
+	sessions *session.Service
+	account  *account.Service
+	requests *email.Requests
+	delivery *email.Delivery
+}
+
 func New(
 	ctx context.Context,
 	cfg config.Config,
@@ -40,19 +49,12 @@ func New(
 	if log == nil {
 		return nil, errors.New("logger is required")
 	}
-	key, err := accessjwt.LoadPrivateKey(cfg.Signing.KeyFile)
+
+	issuer, verifier, err := newSigning(cfg.Signing)
 	if err != nil {
-		return nil, fmt.Errorf("load Identity signing key: %w", err)
+		return nil, err
 	}
-	issuer, err := accessjwt.NewIssuer(cfg.Signing.KeyID, key)
-	if err != nil {
-		return nil, fmt.Errorf("initialize access issuer: %w", err)
-	}
-	verifier, err := newAccessVerifier(cfg.Signing, key)
-	if err != nil {
-		return nil, fmt.Errorf("initialize access verifier: %w", err)
-	}
-	pool, err := postgres.NewPool(ctx, cfg.Postgres)
+	pool, err := platformpg.NewPool(ctx, cfg.Postgres)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Identity PostgreSQL: %w", err)
 	}
@@ -61,6 +63,7 @@ func New(
 		pool.Close()
 		return nil, fmt.Errorf("initialize Identity rate limiter: %w", err)
 	}
+
 	closeResources := true
 	defer func() {
 		if closeResources {
@@ -70,93 +73,142 @@ func New(
 			}
 		}
 	}()
-	tx := postgres.NewTxManager(pool)
-	users := userrepo.NewRepository(tx.Executor, 5*time.Second)
-	sessions := sessionrepo.NewRepository(tx.Executor, 5*time.Second)
-	tokens := tokenrepo.NewRepository(tx.Executor, 5*time.Second)
-	jobs := emailrepo.NewRepository(tx.Executor, 5*time.Second)
 
-	cipher, err := mailcipher.New([]byte(cfg.Mail.EncryptionKey))
+	tx := platformpg.NewTxManager(pool)
+	repo := identitypg.NewRepository(tx.Executor, defaultQueryTimeout)
+
+	cases, err := newUseCases(ctx, cfg, repo, tx, issuer, limiter, log)
 	if err != nil {
-		return nil, fmt.Errorf("initialize email payload encryption: %w", err)
+		return nil, err
 	}
-	requests, err := email.NewRequests(jobs, cipher, limiter)
+
+	registry := prometheus.NewRegistry()
+	a := &App{
+		metricsAddress:  cfg.HTTP.MetricsAddress,
+		metricsHandler:  httpmetrics.Handler(registry),
+		log:             log,
+		pool:            pool,
+		redis:           client,
+		sessions:        repo.DeleteExpiredSessions,
+		tokens:          repo.DeleteExpiredAccountTokens,
+		email:           cases.delivery,
+		emailWorkers:    cfg.App.EmailWorkers,
+		shutdownTimeout: cfg.App.ShutdownTimeout,
+	}
+
+	server, err := newHTTPServer(cfg.HTTP, cases, verifier, limiter, a.checkReadiness, log, httpmetrics.Register(registry))
 	if err != nil {
-		return nil, fmt.Errorf("initialize account email requests: %w", err)
+		return nil, err
+	}
+	a.server = server
+	closeResources = false
+	return a, nil
+}
+
+func newUseCases(
+	ctx context.Context,
+	cfg config.Config,
+	repo *identitypg.Repository,
+	tx *platformpg.TxManager,
+	issuer *accessjwt.Issuer,
+	limiter *identitylimit.Limiter,
+	log *zap.Logger,
+) (wiredUseCases, error) {
+	cipher, err := email.NewCipher([]byte(cfg.Mail.EncryptionKey))
+	if err != nil {
+		return wiredUseCases{}, fmt.Errorf("initialize email payload encryption: %w", err)
+	}
+	requests, err := email.NewRequests(repo, cipher, limiter)
+	if err != nil {
+		return wiredUseCases{}, fmt.Errorf("initialize account email requests: %w", err)
 	}
 	passwords, err := password.NewHasher(cfg.App.MaxParallelPasswords)
 	if err != nil {
-		return nil, fmt.Errorf("initialize password hasher: %w", err)
+		return wiredUseCases{}, fmt.Errorf("initialize password hasher: %w", err)
 	}
-	authService, err := auth.NewService(ctx, users, sessions, tx, issuer, passwords, limiter, requests)
+	authService, err := auth.NewService(ctx, repo, tx, issuer, passwords, limiter, requests)
 	if err != nil {
-		return nil, fmt.Errorf("initialize authentication service: %w", err)
+		return wiredUseCases{}, fmt.Errorf("initialize authentication service: %w", err)
 	}
-	sessionService, err := session.NewService(users, sessions, tx, issuer)
+	sessionService, err := session.NewService(repo, repo, tx, issuer)
 	if err != nil {
-		return nil, fmt.Errorf("initialize session service: %w", err)
+		return wiredUseCases{}, fmt.Errorf("initialize session service: %w", err)
 	}
-	accountService, err := account.NewService(users, tokens, sessions, tx, passwords, requests)
+	accountService, err := account.NewService(repo, tx, passwords, requests)
 	if err != nil {
-		return nil, fmt.Errorf("initialize account service: %w", err)
+		return wiredUseCases{}, fmt.Errorf("initialize account service: %w", err)
 	}
-
 	sender, err := smtpclient.New(cfg.Mail.SMTP(), log)
 	if err != nil {
-		return nil, fmt.Errorf("initialize SMTP sender: %w", err)
+		return wiredUseCases{}, fmt.Errorf("initialize SMTP sender: %w", err)
 	}
-	delivery, err := email.NewDelivery(jobs, users, tokens, tx, cipher, sender, cfg.HTTP.AllowedOrigin)
+	delivery, err := email.NewDelivery(repo, repo, repo, tx, cipher, sender, cfg.HTTP.AllowedOrigin)
 	if err != nil {
-		return nil, fmt.Errorf("initialize email delivery: %w", err)
+		return wiredUseCases{}, fmt.Errorf("initialize email delivery: %w", err)
 	}
+	return wiredUseCases{
+		auth:     authService,
+		sessions: sessionService,
+		account:  accountService,
+		requests: requests,
+		delivery: delivery,
+	}, nil
+}
 
-	cursors, err := identityhttp.NewCursorCodec([]byte(cfg.HTTP.CursorSigningKey))
+const (
+	httpRequestDeadline   = 15 * time.Second
+	httpMaxHeaderBytes    = 16 << 10
+	httpReadHeaderTimeout = 5 * time.Second
+	httpReadTimeout       = 15 * time.Second
+	httpWriteTimeout      = 30 * time.Second
+	httpIdleTimeout       = 60 * time.Second
+)
+
+func newHTTPServer(
+	cfg config.HTTPConfig,
+	cases wiredUseCases,
+	verifier *accessjwt.Verifier,
+	limiter *identitylimit.Limiter,
+	readiness func(context.Context) error,
+	log *zap.Logger,
+	observe func(httpmiddleware.RequestObservation),
+) (*http.Server, error) {
+	cursors, err := identityhttp.NewCursorCodec([]byte(cfg.CursorSigningKey))
 	if err != nil {
 		return nil, fmt.Errorf("initialize session cursor codec: %w", err)
 	}
 	handler, err := identityhttp.NewHandler(
-		authService,
-		sessionService,
+		cases.auth,
+		cases.sessions,
 		verifier,
 		cursors,
 		log,
 		limiter,
-		requests,
-		accountService,
+		cases.requests,
+		cases.account,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Identity HTTP handler: %w", err)
 	}
-	trusted := make([]netip.Prefix, 0, len(cfg.HTTP.TrustedProxyPrefixes))
-	for _, raw := range cfg.HTTP.TrustedProxyPrefixes {
+	trusted := make([]netip.Prefix, 0, len(cfg.TrustedProxyPrefixes))
+	for _, raw := range cfg.TrustedProxyPrefixes {
 		trusted = append(trusted, netip.MustParsePrefix(raw))
 	}
-	api, err := identityhttp.NewServer(handler, cfg.HTTP.AllowedOrigin, trusted)
+	api, err := identityhttp.NewServer(handler, cfg.AllowedOrigin, trusted)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Identity HTTP server: %w", err)
 	}
-	a := &App{
-		log:             log,
-		pool:            pool,
-		redis:           client,
-		sessions:        sessions,
-		tokens:          tokens,
-		email:           delivery,
-		emailWorkers:    cfg.App.EmailWorkers,
-		shutdownTimeout: cfg.App.ShutdownTimeout,
-	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", identityhttp.Healthz)
-	mux.HandleFunc("GET /readyz", identityhttp.Readyz(a.checkReadiness))
-	mux.Handle("/", httpmiddleware.Deadline(api, 15*time.Second))
-	a.server = &http.Server{
-		Addr:              cfg.HTTP.Address,
-		Handler:           httpmiddleware.AccessLog(log, mux),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-	closeResources = false
-	return a, nil
+	mux.HandleFunc("GET /healthz", httpprobe.Healthz)
+	mux.HandleFunc("GET /readyz", httpprobe.Readyz(readiness))
+	mux.Handle("/", httpmiddleware.Deadline(api, httpRequestDeadline))
+	return &http.Server{
+		Addr:              cfg.Address,
+		Handler:           httpmiddleware.AccessLogWithObserver(log, mux, observe),
+		MaxHeaderBytes:    httpMaxHeaderBytes,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		ReadTimeout:       httpReadTimeout,
+		WriteTimeout:      httpWriteTimeout,
+		IdleTimeout:       httpIdleTimeout,
+	}, nil
 }

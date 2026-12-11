@@ -1,14 +1,11 @@
 package identityv1
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"time"
 	"uuid"
+
+	platformcursor "github.com/horizoonn/relay/platform/pkg/cursor"
 
 	"github.com/horizoonn/relay/identity/internal/usecase/session"
 )
@@ -16,7 +13,7 @@ import (
 const sessionCursorVersion = 1
 
 type CursorCodec struct {
-	key []byte
+	codec *platformcursor.Codec
 }
 
 type cursorPayload struct {
@@ -27,16 +24,17 @@ type cursorPayload struct {
 }
 
 func NewCursorCodec(key []byte) (*CursorCodec, error) {
-	if len(key) < 32 {
-		return nil, errors.New("session cursor signing key must contain at least 32 bytes")
+	codec, err := platformcursor.NewCodec(key, platformcursor.DefaultMaxLength)
+	if err != nil {
+		return nil, fmt.Errorf("initialize session cursor codec: %w", err)
 	}
 	return &CursorCodec{
-		key: append([]byte(nil), key...),
+		codec: codec,
 	}, nil
 }
 
 func (c *CursorCodec) Encode(owner uuid.UUID, anchor session.Anchor) (string, error) {
-	data, err := json.Marshal(cursorPayload{
+	token, err := c.codec.Encode(cursorPayload{
 		Version:   sessionCursorVersion,
 		Owner:     owner,
 		CreatedAt: anchor.CreatedAt,
@@ -45,27 +43,12 @@ func (c *CursorCodec) Encode(owner uuid.UUID, anchor session.Anchor) (string, er
 	if err != nil {
 		return "", fmt.Errorf("encode session cursor: %w", err)
 	}
-	mac := hmac.New(sha256.New, c.key)
-	_, _ = mac.Write(data)
-	return base64.RawURLEncoding.EncodeToString(append(data, mac.Sum(nil)...)), nil
+	return token, nil
 }
 
 func (c *CursorCodec) Decode(raw string, owner uuid.UUID) (*session.Anchor, error) {
-	if raw == "" || len(raw) > 2048 {
-		return nil, session.ErrInvalidQuery
-	}
-	buf, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || len(buf) <= sha256.Size {
-		return nil, session.ErrInvalidQuery
-	}
-	data, signature := buf[:len(buf)-sha256.Size], buf[len(buf)-sha256.Size:]
-	mac := hmac.New(sha256.New, c.key)
-	_, _ = mac.Write(data)
-	if !hmac.Equal(signature, mac.Sum(nil)) {
-		return nil, session.ErrInvalidQuery
-	}
 	var payload cursorPayload
-	if err := json.Unmarshal(data, &payload); err != nil ||
+	if err := c.codec.Decode(raw, &payload); err != nil ||
 		payload.Version != sessionCursorVersion ||
 		payload.Owner != owner ||
 		payload.CreatedAt.IsZero() || payload.ID == uuid.Nil() {

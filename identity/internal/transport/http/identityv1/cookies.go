@@ -11,6 +11,31 @@ const (
 	csrfCookieName    = "__Host-relay_csrf"
 )
 
+type cookieSpec struct {
+	name     string
+	path     string
+	httpOnly bool
+}
+
+var (
+	accessCookieSpec  = cookieSpec{name: accessCookieName, path: "/", httpOnly: true}
+	refreshCookieSpec = cookieSpec{name: refreshCookieName, path: "/api/v1/auth", httpOnly: true}
+	csrfCookieSpec    = cookieSpec{name: csrfCookieName, path: "/", httpOnly: false}
+)
+
+func formatCookie(spec cookieSpec, value string, maxAge int, expires time.Time) string {
+	return (&http.Cookie{ //nolint:gosec // CSRF cookie is intentionally JS-readable; auth cookies set HttpOnly=true.
+		Name:     spec.name,
+		Value:    value,
+		Path:     spec.path,
+		Secure:   true,
+		HttpOnly: spec.httpOnly,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   maxAge,
+		Expires:  expires,
+	}).String()
+}
+
 func sessionCookies(
 	access string,
 	refresh string,
@@ -18,63 +43,21 @@ func sessionCookies(
 	accessExpiry time.Time,
 	sessionExpiry time.Time,
 ) []string {
+	now := time.Now().UTC()
+	accessMaxAge := max(1, int(accessExpiry.Sub(now).Seconds()))
+	sessionMaxAge := max(1, int(sessionExpiry.Sub(now).Seconds()))
 	return []string{
-		(&http.Cookie{
-			Name:     accessCookieName,
-			Value:    access,
-			Path:     "/",
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			Expires:  accessExpiry,
-		}).String(),
-		(&http.Cookie{
-			Name:     refreshCookieName,
-			Value:    refresh,
-			Path:     "/api/v1/auth",
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			Expires:  sessionExpiry,
-		}).String(),
-		(&http.Cookie{ //nolint:gosec // JavaScript reads this non-auth cookie to set X-CSRF-Token.
-			Name:     csrfCookieName,
-			Value:    csrf,
-			Path:     "/",
-			Secure:   true,
-			SameSite: http.SameSiteLaxMode,
-			Expires:  sessionExpiry,
-		}).String(),
+		formatCookie(accessCookieSpec, access, accessMaxAge, accessExpiry),
+		formatCookie(refreshCookieSpec, refresh, sessionMaxAge, sessionExpiry),
+		formatCookie(csrfCookieSpec, csrf, sessionMaxAge, sessionExpiry),
 	}
 }
 
 func clearSessionCookies() []string {
+	expired := time.Unix(1, 0)
 	return []string{
-		(&http.Cookie{
-			Name:     accessCookieName,
-			Path:     "/",
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   -1,
-			Expires:  time.Unix(1, 0),
-		}).String(),
-		(&http.Cookie{
-			Name:     refreshCookieName,
-			Path:     "/api/v1/auth",
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   -1,
-			Expires:  time.Unix(1, 0),
-		}).String(),
-		(&http.Cookie{ //nolint:gosec // Same JavaScript-readable CSRF cookie as login.
-			Name:     csrfCookieName,
-			Path:     "/",
-			Secure:   true,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   -1,
-			Expires:  time.Unix(1, 0),
-		}).String(),
+		formatCookie(accessCookieSpec, "", -1, expired),
+		formatCookie(refreshCookieSpec, "", -1, expired),
+		formatCookie(csrfCookieSpec, "", -1, expired),
 	}
 }

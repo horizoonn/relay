@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,7 +69,7 @@ func TestLoad(t *testing.T) {
 		{
 			name:  "invalid database port",
 			key:   "IDENTITY_DB_PORT",
-			value: "invalid",
+			value: "not-a-port-sentinel",
 		},
 		{
 			name:  "missing signing key file",
@@ -79,8 +80,12 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv(tt.key, tt.value)
-			if _, loadErr := Load(); loadErr == nil {
+			_, loadErr := Load()
+			if loadErr == nil {
 				t.Fatal("invalid environment was accepted")
+			}
+			if tt.value != "" && strings.Contains(loadErr.Error(), tt.value) {
+				t.Fatalf("parse error exposed raw environment value: %v", loadErr)
 			}
 		})
 	}
@@ -278,6 +283,18 @@ func TestValidate(t *testing.T) {
 			name: "HTTP port",
 			change: func(c *Config) {
 				c.HTTP.Address = ":abc"
+			},
+		},
+		{
+			name: "metrics address",
+			change: func(c *Config) {
+				c.HTTP.MetricsAddress = "invalid"
+			},
+		},
+		{
+			name: "metrics port",
+			change: func(c *Config) {
+				c.HTTP.MetricsAddress = ":abc"
 			},
 		},
 		{

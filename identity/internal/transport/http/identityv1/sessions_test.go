@@ -9,26 +9,10 @@ import (
 	"testing"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/identity/internal/usecase/session"
 )
-
-type managementVerifier struct {
-	userID    uuid.UUID
-	sessionID uuid.UUID
-}
-
-func (v managementVerifier) Verify(raw string) (accessjwt.Access, error) {
-	if raw != "test-access" {
-		return accessjwt.Access{}, accessjwt.ErrInvalidToken
-	}
-	return accessjwt.Access{
-		UserID:    v.userID,
-		SessionID: v.sessionID,
-	}, nil
-}
 
 func TestSessionManagementErrors(t *testing.T) {
 	t.Parallel()
@@ -188,10 +172,8 @@ func TestSessionManagementErrors(t *testing.T) {
 					},
 					revokeAll: func(_ context.Context, u, caller uuid.UUID, csrf string) error { return check(u, caller, csrf) },
 				}
-				handler, err := NewHandler(fakeAuth{}, svc, managementVerifier{
-					userID,
-					callerID,
-				}, testCursors(t), zap.NewNop(), unlimitedLimiter{}, fakeAccounts{}, fakeAccounts{})
+				verifier, accessToken := testAccessToken(t, userID, callerID)
+				handler, err := NewHandler(fakeAuth{}, svc, verifier, testCursors(t), zap.NewNop(), unlimitedLimiter{}, fakeAccounts{}, fakeAccounts{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -201,7 +183,7 @@ func TestSessionManagementErrors(t *testing.T) {
 				}
 				request := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, path, nil)
 				request.Header.Set("Origin", testOrigin)
-				request.Header.Set("Cookie", accessCookieName+"=test-access; "+csrfCookieName+"=test-csrf")
+				request.Header.Set("Cookie", accessCookieName+"="+accessToken+"; "+csrfCookieName+"=test-csrf")
 				request.Header.Set("X-CSRF-Token", "test-csrf")
 				tc.edit(request)
 				response := httptest.NewRecorder()
@@ -269,10 +251,8 @@ func TestListSessionsQuery(t *testing.T) {
 					return session.Page{}, nil
 				},
 			}
-			handler, err := NewHandler(fakeAuth{}, svc, managementVerifier{
-				uuid.NewV7(),
-				uuid.NewV7(),
-			}, testCursors(t), zap.NewNop(), unlimitedLimiter{}, fakeAccounts{}, fakeAccounts{})
+			verifier, accessToken := testAccessToken(t, uuid.NewV7(), uuid.NewV7())
+			handler, err := NewHandler(fakeAuth{}, svc, verifier, testCursors(t), zap.NewNop(), unlimitedLimiter{}, fakeAccounts{}, fakeAccounts{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -283,7 +263,7 @@ func TestListSessionsQuery(t *testing.T) {
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/sessions?"+tc.query, nil)
 			request.AddCookie(&http.Cookie{
 				Name:  accessCookieName,
-				Value: "test-access",
+				Value: accessToken,
 			})
 			response := httptest.NewRecorder()
 			server.ServeHTTP(response, request)
