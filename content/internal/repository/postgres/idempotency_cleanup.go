@@ -1,4 +1,4 @@
-package repository
+package postgres
 
 import (
 	"context"
@@ -11,7 +11,7 @@ func (r *Repository) DeleteExpiredReceipts(
 	before time.Time,
 	limit int,
 ) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
 
 	const query = `

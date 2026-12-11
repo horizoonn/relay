@@ -1,4 +1,4 @@
-package repository
+package postgres
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/horizoonn/relay/content/internal/repository/postgres/model"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 )
 
@@ -15,7 +14,10 @@ func (r *Repository) Claim(
 	ctx context.Context,
 	params capture.ClaimParams,
 ) (capture.IdempotencyRecord, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+	ctx, cancel, err := r.txWithTimeout(ctx)
+	if err != nil {
+		return capture.IdempotencyRecord{}, false, err
+	}
 	defer cancel()
 
 	const query = `
@@ -33,8 +35,8 @@ func (r *Repository) Claim(
 		WHERE content.idempotency_records.expires_at <= EXCLUDED.created_at
 		RETURNING idempotency_key
 	`
-
-	row := r.executor(ctx).QueryRow(ctx,
+	row := r.executor(ctx).QueryRow(
+		ctx,
 		query,
 		params.OwnerID,
 		params.Key,
@@ -43,26 +45,25 @@ func (r *Repository) Claim(
 		params.Now,
 	)
 	var key string
-	err := row.Scan(&key)
+	err = row.Scan(&key)
 	if err == nil {
 		return capture.IdempotencyRecord{}, true, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return capture.IdempotencyRecord{}, false, fmt.Errorf("claim capture receipt: %w", err)
 	}
+
 	const findQuery = `
 		SELECT fingerprint_version, request_fingerprint, item_id, outcome
 		FROM content.idempotency_records
 		WHERE owner_id = $1 AND operation = 'capture' AND idempotency_key = $2
 		FOR UPDATE
 	`
-
-	row = r.executor(ctx).QueryRow(ctx, findQuery, params.OwnerID, params.Key)
-	var storedRecord model.Idempotency
-	if scanErr := storedRecord.Scan(row); scanErr != nil {
+	var stored idempotencyRow
+	if scanErr := stored.scan(r.executor(ctx).QueryRow(ctx, findQuery, params.OwnerID, params.Key)); scanErr != nil {
 		return capture.IdempotencyRecord{}, false, fmt.Errorf("load capture receipt: %w", scanErr)
 	}
-	record, err := storedRecord.ToRecord()
+	record, err := stored.toRecord()
 	if err != nil {
 		return capture.IdempotencyRecord{}, false, fmt.Errorf("restore capture receipt: %w", err)
 	}

@@ -1,4 +1,4 @@
-package repository
+package postgres
 
 import (
 	"context"
@@ -11,11 +11,8 @@ import (
 	itemusecase "github.com/horizoonn/relay/content/internal/usecase/item"
 )
 
-func (r *Repository) Delete(
-	ctx context.Context,
-	ownerID, itemID uuid.UUID,
-) error {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+func (r *Repository) Delete(ctx context.Context, ownerID, itemID uuid.UUID) error {
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
 
 	const query = `

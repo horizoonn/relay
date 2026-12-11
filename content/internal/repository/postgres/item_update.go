@@ -1,4 +1,4 @@
-package repository
+package postgres
 
 import (
 	"context"
@@ -7,11 +7,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/horizoonn/relay/content/internal/domain"
-	"github.com/horizoonn/relay/content/internal/repository/postgres/model"
 )
 
-func (r *Repository) Update(ctx context.Context, item domain.Item) error {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+func (r *Repository) Update(ctx context.Context, record domain.Item) error {
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
 
 	const query = `
@@ -20,21 +19,21 @@ func (r *Repository) Update(ctx context.Context, item domain.Item) error {
 			last_captured_at = $6, kept_at = $7, later_at = $8
 		WHERE owner_id = $1 AND id = $2
 	`
-
-	storedItem, err := model.ItemFromDomain(item)
+	stored, err := itemFromDomain(record)
 	if err != nil {
 		return fmt.Errorf("prepare item update: %w", err)
 	}
-	tag, err := r.executor(ctx).Exec(ctx,
+	tag, err := r.executor(ctx).Exec(
+		ctx,
 		query,
-		storedItem.OwnerID,
-		storedItem.ID,
-		storedItem.ReviewStatus,
-		storedItem.DisplayTitle,
-		storedItem.UpdatedAt,
-		storedItem.LastCapturedAt,
-		storedItem.KeptAt,
-		storedItem.LaterAt,
+		stored.ownerID,
+		stored.id,
+		stored.reviewStatus,
+		stored.displayTitle,
+		stored.updatedAt,
+		stored.lastCapturedAt,
+		stored.keptAt,
+		stored.laterAt,
 	)
 	if err != nil {
 		return fmt.Errorf("update item: %w", err)
