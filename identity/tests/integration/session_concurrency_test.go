@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/horizoonn/relay/platform/pkg/postgres"
 
 	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	sessioncase "github.com/horizoonn/relay/identity/internal/usecase/session"

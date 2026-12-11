@@ -54,7 +54,7 @@ func validateParams(params Params) error {
 			maxQueryRunes,
 		)
 	}
-	if params.After != nil && (params.After.Tier < MatchTitleExact || params.After.Tier > MatchURLSubstring ||
+	if params.After != nil && (params.After.Tier < MatchTitleExact || params.After.Tier > MatchBody ||
 		(queryRunes <= 2 && params.After.Tier > MatchTitlePrefix) ||
 		params.After.LastCapturedAt.IsZero() || params.After.ID == uuid.Nil()) {
 		return fmt.Errorf("%w: invalid page anchor", ErrInvalidQuery)

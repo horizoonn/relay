@@ -27,8 +27,17 @@ type budgetRequest struct {
 
 func oneRequestBudgets() map[contentlimit.Scope]ratelimit.Rule {
 	rules := map[contentlimit.Scope]ratelimit.Rule{}
-	for _, scope := range []contentlimit.Scope{contentlimit.Capture, contentlimit.Write, contentlimit.Read, contentlimit.Search} {
-		rules[scope] = ratelimit.Rule{Rate: 1, Period: time.Hour, Burst: 1}
+	for _, scope := range []contentlimit.Scope{
+		contentlimit.Capture,
+		contentlimit.Write,
+		contentlimit.Read,
+		contentlimit.Search,
+	} {
+		rules[scope] = ratelimit.Rule{
+			Rate:   1,
+			Period: time.Hour,
+			Burst:  1,
+		}
 	}
 	return rules
 }
@@ -56,26 +65,53 @@ func TestContentRateLimitBudgets(t *testing.T) {
 		rejected    budgetRequest
 	}{
 		{
-			name:     "capture shared across replicas",
-			rejected: budgetRequest{http.MethodPost, "/api/v1/items", rateLimitCaptureBody, "application/json", "second"},
+			name: "capture shared across replicas",
+			rejected: budgetRequest{
+				http.MethodPost,
+				"/api/v1/items",
+				rateLimitCaptureBody,
+				"application/json",
+				"second",
+			},
 		},
 		{
-			name:        "read shared with recent",
-			first:       budgetRequest{method: http.MethodGet, path: "{item}"},
+			name: "read shared with recent",
+			first: budgetRequest{
+				method: http.MethodGet,
+				path:   "{item}",
+			},
 			firstStatus: http.StatusOK,
-			rejected:    budgetRequest{method: http.MethodGet, path: "/api/v1/items/recent"},
+			rejected: budgetRequest{
+				method: http.MethodGet,
+				path:   "/api/v1/items/recent",
+			},
 		},
 		{
-			name:        "search shared across queries",
-			first:       budgetRequest{method: http.MethodGet, path: "/api/v1/items/search?q=content"},
+			name: "search shared across queries",
+			first: budgetRequest{
+				method: http.MethodGet,
+				path:   "/api/v1/items/search?q=content",
+			},
 			firstStatus: http.StatusOK,
-			rejected:    budgetRequest{method: http.MethodGet, path: "/api/v1/items/search?q=other"},
+			rejected: budgetRequest{
+				method: http.MethodGet,
+				path:   "/api/v1/items/search?q=other",
+			},
 		},
 		{
-			name:        "write shared between patch and delete",
-			first:       budgetRequest{http.MethodPatch, "{item}", `{"keep":true}`, "application/merge-patch+json", ""},
+			name: "write shared between patch and delete",
+			first: budgetRequest{
+				http.MethodPatch,
+				"{item}",
+				`{"keep":true}`,
+				"application/merge-patch+json",
+				"",
+			},
 			firstStatus: http.StatusOK,
-			rejected:    budgetRequest{method: http.MethodDelete, path: "{item}"},
+			rejected: budgetRequest{
+				method: http.MethodDelete,
+				path:   "{item}",
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -84,13 +120,29 @@ func TestContentRateLimitBudgets(t *testing.T) {
 			itemPath := captureForBudgetTest(t, f)
 			if tt.first.method != "" {
 				r := tt.first
-				status, _, body := f.call(t, f.server, r.method, strings.ReplaceAll(r.path, "{item}", itemPath), r.body, r.media, r.key)
+				status, _, body := f.call(
+					t,
+					f.server,
+					r.method,
+					strings.ReplaceAll(r.path, "{item}", itemPath),
+					r.body,
+					r.media,
+					r.key,
+				)
 				if status != tt.firstStatus {
 					t.Fatalf("consume budget: status=%d body=%s", status, body)
 				}
 			}
 			r := tt.rejected
-			status, headers, body := f.call(t, f.replica, r.method, strings.ReplaceAll(r.path, "{item}", itemPath), r.body, r.media, r.key)
+			status, headers, body := f.call(
+				t,
+				f.replica,
+				r.method,
+				strings.ReplaceAll(r.path, "{item}", itemPath),
+				r.body,
+				r.media,
+				r.key,
+			)
 			if status != http.StatusTooManyRequests {
 				t.Fatalf("shared budget: status=%d body=%s", status, body)
 			}
@@ -111,7 +163,11 @@ func TestContentRateLimitBudgets(t *testing.T) {
 				t.Fatal("rate limit response changed cookies")
 			}
 			var count int
-			if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM content.items WHERE owner_id=$1`, f.owner).Scan(&count); err != nil {
+			if err := f.pool.QueryRow(
+				f.ctx,
+				`SELECT count(*) FROM content.items WHERE owner_id=$1`,
+				f.owner,
+			).Scan(&count); err != nil {
 				t.Fatal(err)
 			}
 			if count != 1 {
@@ -142,10 +198,41 @@ func TestContentRateLimitFallback(t *testing.T) {
 		request budgetRequest
 		status  int
 	}{
-		{"read", budgetRequest{method: http.MethodGet, path: "{item}"}, http.StatusOK},
-		{"search", budgetRequest{method: http.MethodGet, path: "/api/v1/items/search?q=content"}, http.StatusOK},
-		{"capture", budgetRequest{http.MethodPost, "/api/v1/items", rateLimitCaptureBody, "application/json", "fallback"}, http.StatusCreated},
-		{"write", budgetRequest{method: http.MethodDelete, path: "{item}"}, http.StatusNoContent},
+		{
+			name: "read",
+			request: budgetRequest{
+				method: http.MethodGet,
+				path:   "{item}",
+			},
+			status: http.StatusOK,
+		},
+		{
+			name: "search",
+			request: budgetRequest{
+				method: http.MethodGet,
+				path:   "/api/v1/items/search?q=content",
+			},
+			status: http.StatusOK,
+		},
+		{
+			name: "capture",
+			request: budgetRequest{
+				http.MethodPost,
+				"/api/v1/items",
+				rateLimitCaptureBody,
+				"application/json",
+				"fallback",
+			},
+			status: http.StatusCreated,
+		},
+		{
+			name: "write",
+			request: budgetRequest{
+				method: http.MethodDelete,
+				path:   "{item}",
+			},
+			status: http.StatusNoContent,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

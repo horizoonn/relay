@@ -31,6 +31,24 @@ func TestLoad(t *testing.T) {
 	if cfg.Log.ServiceName != "content" {
 		t.Fatalf("default service name=%q", cfg.Log.ServiceName)
 	}
+
+	t.Run("processing gRPC opt-in", func(t *testing.T) {
+		t.Setenv("CONTENT_PROCESSING_GRPC_ENABLED", "true")
+		t.Setenv("CONTENT_PROCESSING_GRPC_ADDR", "127.0.0.1:9090")
+		t.Setenv("CONTENT_PROCESSING_GRPC_ALLOW_INSECURE", "true")
+		t.Setenv("CONTENT_PROCESSING_GRPC_TOKEN", strings.Repeat("t", 32))
+		t.Setenv("CONTENT_PROCESSING_GRPC_REQUEST_TIMEOUT", "2s")
+		enabled, loadErr := Load()
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		if !enabled.ProcessingGRPC.Enabled ||
+			!enabled.ProcessingGRPC.AllowInsecure ||
+			enabled.ProcessingGRPC.Address != "127.0.0.1:9090" ||
+			enabled.ProcessingGRPC.RequestTimeout != 2*time.Second {
+			t.Fatal("processing environment was not parsed")
+		}
+	})
 	t.Run("service name override", func(t *testing.T) {
 		t.Setenv("CONTENT_LOG_SERVICE_NAME", "custom-content")
 		overridden, loadErr := Load()
@@ -164,6 +182,12 @@ func TestValidateRejectsInvalidSettings(t *testing.T) {
 			name: "HTTP port",
 			change: func(c *Config) {
 				c.HTTP.Address = ":abc"
+			},
+		},
+		{
+			name: "metrics address",
+			change: func(c *Config) {
+				c.HTTP.MetricsAddress = "invalid"
 			},
 		},
 		{

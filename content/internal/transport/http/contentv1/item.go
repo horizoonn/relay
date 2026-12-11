@@ -5,7 +5,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
 	itemusecase "github.com/horizoonn/relay/content/internal/usecase/item"
@@ -23,7 +23,7 @@ func (h *Handler) GetItem(
 	if err != nil {
 		return nil, err
 	}
-	apiItem, err := toAPIItem(item)
+	apiItem, err := toAPIDetail(item)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (h *Handler) PatchItem(
 	if err != nil {
 		return nil, err
 	}
-	apiItem, err := toAPIItem(item)
+	apiItem, err := toAPIDetail(item)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,11 @@ func (h *Handler) DeleteItem(
 	if err != nil {
 		return nil, err
 	}
-	if err := h.item.Delete(ctx, owner, uuid.UUID(params.ItemID)); err != nil {
+	if err := h.item.Delete(ctx, itemusecase.DeleteCommand{
+		OwnerID:       owner,
+		ItemID:        uuid.UUID(params.ItemID),
+		CorrelationID: httpmiddleware.RequestID(ctx),
+	}); err != nil {
 		return nil, err
 	}
 	return &contentapi.DeleteItemNoContent{

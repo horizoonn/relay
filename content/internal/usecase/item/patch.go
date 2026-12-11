@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/content/internal/domain"
+	"github.com/horizoonn/relay/content/internal/usecase"
 )
 
 type TitlePatch struct {
@@ -25,23 +26,23 @@ type PatchCommand struct {
 func (s *Service) Patch(
 	ctx context.Context,
 	command PatchCommand,
-) (domain.Item, error) {
+) (usecase.ItemDetail, error) {
 	if command.OwnerID == uuid.Nil() || command.ItemID == uuid.Nil() {
-		return domain.Item{}, ErrInvalidRequest
+		return usecase.ItemDetail{}, ErrInvalidRequest
 	}
 	emptyPatch := command.Keep == nil && command.ReviewStatus == nil && !command.DisplayTitle.Present
 	invalidTitlePatch := !command.DisplayTitle.Present && command.DisplayTitle.Value != nil
 	if emptyPatch || invalidTitlePatch {
-		return domain.Item{}, ErrInvalidRequest
+		return usecase.ItemDetail{}, ErrInvalidRequest
 	}
-	var result domain.Item
+	var result usecase.ItemDetail
 	err := s.transactor.WithinTransaction(ctx, func(ctx context.Context) error {
 		var transactionErr error
 		result, transactionErr = s.patchInTransaction(ctx, command)
 		return transactionErr
 	})
 	if err != nil {
-		return domain.Item{}, fmt.Errorf("patch item transaction: %w", err)
+		return usecase.ItemDetail{}, fmt.Errorf("patch item transaction: %w", err)
 	}
 	return result, nil
 }
@@ -49,67 +50,65 @@ func (s *Service) Patch(
 func (s *Service) patchInTransaction(
 	ctx context.Context,
 	command PatchCommand,
-) (domain.Item, error) {
+) (usecase.ItemDetail, error) {
 	item, err := s.repository.GetForUpdate(ctx, command.OwnerID, command.ItemID)
 	if err != nil {
-		return domain.Item{}, fmt.Errorf("get item for patch: %w", err)
+		return usecase.ItemDetail{}, fmt.Errorf("get item for patch: %w", err)
 	}
 	if item.OwnerID() != command.OwnerID || item.ID() != command.ItemID {
-		return domain.Item{}, ErrItemNotFound
+		return usecase.ItemDetail{}, ErrItemNotFound
 	}
 	now := s.now().UTC()
 	if now.IsZero() {
-		return domain.Item{}, fmt.Errorf("%w: missing patch time", ErrInvalidRequest)
+		return usecase.ItemDetail{}, fmt.Errorf("%w: missing patch time", ErrInvalidRequest)
 	}
-	changed := patchChanges(item, command)
-	if applyErr := applyPatch(&item, command, now); applyErr != nil {
-		return domain.Item{}, applyErr
+	changed, applyErr := applyPatch(&item, command, now)
+	if applyErr != nil {
+		return usecase.ItemDetail{}, applyErr
 	}
 	if changed {
-		fields := PatchFields{
-			Keep:         command.Keep != nil,
-			ReviewStatus: command.ReviewStatus != nil,
-			DisplayTitle: command.DisplayTitle.Present,
-		}
-		if err := s.repository.Patch(ctx, item, fields); err != nil {
-			return domain.Item{}, fmt.Errorf("update item: %w", err)
+		if updateErr := s.repository.Update(ctx, item); updateErr != nil {
+			return usecase.ItemDetail{}, fmt.Errorf("update item: %w", updateErr)
 		}
 	}
-	return item, nil
+	detail, err := s.repository.GetDetail(ctx, command.OwnerID, command.ItemID)
+	if err != nil {
+		return usecase.ItemDetail{}, fmt.Errorf("load patched item detail: %w", err)
+	}
+	if detail.OwnerID() != command.OwnerID || detail.ID() != command.ItemID {
+		return usecase.ItemDetail{}, ErrItemNotFound
+	}
+	return detail, nil
 }
 
-func applyPatch(item *domain.Item, command PatchCommand, now time.Time) error {
+func applyPatch(item *domain.Item, command PatchCommand, now time.Time) (bool, error) {
+	changed := false
 	if command.Keep != nil {
-		if err := item.SetKeep(*command.Keep, now); err != nil {
-			return err
+		mutation, err := item.SetKeep(*command.Keep, now)
+		if err != nil {
+			return false, err
 		}
+		changed = changed || mutation
 	}
 	if command.ReviewStatus != nil {
-		if err := item.SetReviewStatus(*command.ReviewStatus, now); err != nil {
-			return err
+		mutation, err := item.SetReviewStatus(*command.ReviewStatus, now)
+		if err != nil {
+			return false, err
 		}
+		changed = changed || mutation
 	}
 	if command.DisplayTitle.Present {
+		var mutation bool
+		var err error
 		if command.DisplayTitle.Value == nil {
-			return item.ClearDisplayTitle(now)
+			mutation, err = item.ClearDisplayTitle(now)
+		} else {
+			mutation, err = item.SetDisplayTitle(*command.DisplayTitle.Value, now)
 		}
-		return item.SetDisplayTitle(*command.DisplayTitle.Value, now)
-	}
-	return nil
-}
-
-func patchChanges(item domain.Item, command PatchCommand) bool {
-	if command.Keep != nil && item.Keep() != *command.Keep {
-		return true
-	}
-	if command.ReviewStatus != nil && item.ReviewStatus() != *command.ReviewStatus {
-		return true
-	}
-	if command.DisplayTitle.Present {
-		if command.DisplayTitle.Value == nil {
-			return item.DisplayTitle() != ""
+		if err != nil {
+			return false, err
 		}
-		return item.DisplayTitle() != *command.DisplayTitle.Value
+		changed = changed || mutation
 	}
-	return false
+	return changed, nil
 }

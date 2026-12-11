@@ -1,9 +1,12 @@
 package collection
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"uuid"
+
+	"github.com/horizoonn/relay/content/internal/usecase"
 )
 
 const maxLimit = 100
@@ -18,6 +21,40 @@ func NewService(reader Reader) *Service {
 	return &Service{
 		reader: reader,
 	}
+}
+
+func (s *Service) ListRecent(ctx context.Context, params ListParams) (Page, error) {
+	return s.list(ctx, "recent", params, s.reader.ListRecent)
+}
+
+func (s *Service) ListLibrary(ctx context.Context, params ListParams) (Page, error) {
+	return s.list(ctx, "library", params, s.reader.ListLibrary)
+}
+
+func (s *Service) ListLater(ctx context.Context, params ListParams) (Page, error) {
+	return s.list(ctx, "later", params, s.reader.ListLater)
+}
+
+func (s *Service) list(
+	ctx context.Context,
+	surface string,
+	params ListParams,
+	fetch func(context.Context, ListParams) (Page, error),
+) (Page, error) {
+	if err := validateParams(params); err != nil {
+		return Page{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Page{}, err
+	}
+	page, err := fetch(ctx, params)
+	if err != nil {
+		return Page{}, fmt.Errorf("list %s items: %w", surface, err)
+	}
+	if page.Items == nil {
+		page.Items = []usecase.ItemSummary{}
+	}
+	return page, nil
 }
 
 func validateParams(params ListParams) error {

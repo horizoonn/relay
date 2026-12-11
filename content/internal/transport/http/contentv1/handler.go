@@ -4,19 +4,24 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 
-	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/configval"
+	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
 	captureusecase "github.com/horizoonn/relay/content/internal/usecase/capture"
 	collectionusecase "github.com/horizoonn/relay/content/internal/usecase/collection"
 	itemusecase "github.com/horizoonn/relay/content/internal/usecase/item"
+	processingusecase "github.com/horizoonn/relay/content/internal/usecase/processing"
 	searchusecase "github.com/horizoonn/relay/content/internal/usecase/search"
 )
 
+var _ contentapi.Handler = (*Handler)(nil)
+
 type Handler struct {
+	processing *processingusecase.Service
 	capture    *captureusecase.Service
 	item       *itemusecase.Service
 	collection *collectionusecase.Service
@@ -30,11 +35,13 @@ func NewHandler(
 	item *itemusecase.Service,
 	collection *collectionusecase.Service,
 	search *searchusecase.Service,
+	processing *processingusecase.Service,
 	cursors *CursorCodec,
 	log *zap.Logger,
 ) (*Handler, error) {
 	handler := &Handler{
 		capture:    capture,
+		processing: processing,
 		item:       item,
 		collection: collection,
 		search:     search,
@@ -49,13 +56,11 @@ func NewHandler(
 
 func (h *Handler) validate() error {
 	if h == nil || h.capture == nil || h.item == nil ||
-		h.collection == nil || h.search == nil || h.cursors == nil || h.log == nil {
+		h.processing == nil || h.collection == nil || h.search == nil || h.cursors == nil || h.log == nil {
 		return errors.New("content HTTP handler requires all use cases, cursor codec and logger")
 	}
 	return nil
 }
-
-var _ contentapi.Handler = (*Handler)(nil)
 
 func NewServer(
 	handler *Handler,
@@ -69,11 +74,11 @@ func NewServer(
 	if verifier == nil || limiter == nil {
 		return nil, errors.New("content access verifier and rate limiter are required")
 	}
-	if err := validateOrigin(allowedOrigin); err != nil {
-		return nil, err
+	if err := configval.HTTPSOrigin(allowedOrigin); err != nil {
+		return nil, fmt.Errorf("invalid allowed content origin: %w", err)
 	}
 	server, err := contentapi.NewServer(handler, NewSecurity(verifier, allowedOrigin),
-		contentapi.WithMiddleware(rateLimitMiddleware(limiter)),
+		contentapi.WithMiddleware(rateLimitMiddleware(limiter), processingBodyMiddleware),
 		contentapi.WithErrorHandler(handler.decodeError),
 		contentapi.WithNotFound(handler.notFound),
 		contentapi.WithMethodNotAllowed(handler.methodNotAllowed),
@@ -87,15 +92,4 @@ func NewServer(
 			contentapi.ProblemCodeINTERNALERROR, "Internal server error", "An unexpected error occurred"))
 	})
 	return requestIDMiddleware(recovered), nil
-}
-
-func validateOrigin(allowedOrigin string) error {
-	origin, err := url.Parse(allowedOrigin)
-	if err != nil || origin == nil || origin.Scheme != "https" ||
-		origin.Hostname() == "" || origin.User != nil || origin.Path != "" ||
-		origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" ||
-		origin.Opaque != "" || origin.String() != allowedOrigin {
-		return errors.New("invalid allowed content origin")
-	}
-	return nil
 }

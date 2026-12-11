@@ -15,9 +15,10 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+
+	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"

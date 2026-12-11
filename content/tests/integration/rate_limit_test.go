@@ -12,9 +12,10 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/ratelimit"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/ratelimit"
 
 	contentlimit "github.com/horizoonn/relay/content/internal/ratelimit"
 )
@@ -78,8 +79,7 @@ func TestContentRateLimitAcrossClients(t *testing.T) {
 				allowed.Add(1)
 				return
 			}
-			var exceeded *ratelimit.ExceededError
-			if !errors.As(err, &exceeded) {
+			if _, ok := errors.AsType[*ratelimit.ExceededError](err); !ok {
 				t.Errorf("unexpected error: %v", err)
 			}
 		})
@@ -139,9 +139,8 @@ func TestContentRateLimitFallbackIsBounded(t *testing.T) {
 			}
 			denied := false
 			for range 200 {
-				var exceeded *ratelimit.ExceededError
 				err := limiter.Allow(t.Context(), scope, uuid.NewV7().String())
-				if errors.As(err, &exceeded) {
+				if _, ok := errors.AsType[*ratelimit.ExceededError](err); ok {
 					denied = true
 				} else if err != nil {
 					t.Fatal(err)

@@ -6,19 +6,21 @@ import (
 	"context"
 	"testing"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/horizoonn/relay/platform/pkg/postgres"
 )
 
-// holdBeforeCommit keeps the first operation's writes and SQL locks uncommitted.
-// The test releases it only after PostgreSQL reports the competing lock wait.
 type holdBeforeCommit struct {
 	*postgres.TxManager
 	reached chan int32
 	release <-chan struct{}
 }
 
-func (tx holdBeforeCommit) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
+func (tx holdBeforeCommit) WithinTransaction(
+	ctx context.Context,
+	fn func(context.Context) error,
+) error {
 	return tx.TxManager.WithinTransaction(ctx, func(ctx context.Context) error {
 		if err := fn(ctx); err != nil {
 			return err

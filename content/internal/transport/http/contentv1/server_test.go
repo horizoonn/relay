@@ -10,12 +10,14 @@ import (
 	"testing"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	"github.com/horizoonn/relay/content/internal/usecase/collection"
 	"github.com/horizoonn/relay/content/internal/usecase/item"
+	"github.com/horizoonn/relay/content/internal/usecase/processing"
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
 
@@ -31,10 +33,11 @@ func testHandler(t *testing.T) *Handler {
 	}
 	captureStore := newCaptureRouteStore()
 	h, err := NewHandler(
-		capture.NewService(captureStore, captureStore, routeTx{}),
-		item.NewService(&routeStore{}, routeTx{}),
+		capture.NewService(captureStore, captureStore, captureStore, routeTx{}),
+		item.NewService(&routeStore{}, routeProcessingStore{}, routeTx{}),
 		collection.NewService(&routeReader{}),
 		search.NewService(&routeSearch{}),
+		processing.NewService(&routeStore{}, routeProcessingStore{}, routeTx{}),
 		codec,
 		testLogger(),
 	)
@@ -204,7 +207,7 @@ func TestNewServerOrigin(t *testing.T) {
 
 func TestNewHandlerDependencies(t *testing.T) {
 	t.Parallel()
-	_, err := NewHandler(nil, nil, nil, nil, nil, nil)
+	_, err := NewHandler(nil, nil, nil, nil, nil, nil, nil)
 	if err == nil {
 		t.Fatal("NewHandler accepted missing use cases and cursor codec")
 	}

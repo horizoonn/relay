@@ -80,7 +80,7 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:${KAFKA_INTERNAL_PORT} --list >/dev/null 2>&1"]
       interval: 10s
-      timeout: 5s
+      timeout: 15s
       retries: 12
       start_period: 20s
     restart: unless-stopped
@@ -98,12 +98,12 @@ services:
       - |
         kafka-topics --bootstrap-server kafka:${KAFKA_INTERNAL_PORT} \
           --create --if-not-exists \
-          --topic "${KAFKA_PROCESSING_TOPIC}" \
+          --topic "relay.content.processing.v1" \
           --partitions 3 \
           --replication-factor 1
         kafka-topics --bootstrap-server kafka:${KAFKA_INTERNAL_PORT} \
           --create --if-not-exists \
-          --topic "${KAFKA_LIFECYCLE_TOPIC}" \
+          --topic "relay.content.lifecycle.v1" \
           --partitions 3 \
           --replication-factor 1
     restart: "no"

@@ -2,13 +2,12 @@ package contentv1
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
+	"net/http"
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 )
 
 type principalKey struct{}
@@ -24,12 +23,7 @@ type AccessVerifier interface {
 	Verify(string) (accessjwt.Access, error)
 }
 
-type browserRequest struct {
-	origin          string
-	csrfCookie      string
-	originCount     int
-	csrfHeaderCount int
-}
+var _ contentapi.SecurityHandler = (*Security)(nil)
 
 type Security struct {
 	verifier      AccessVerifier
@@ -46,11 +40,9 @@ func NewSecurity(
 	}
 }
 
-func withBrowserRequest(ctx context.Context, request browserRequest) context.Context {
+func withBrowserRequest(ctx context.Context, request *http.Request) context.Context {
 	return context.WithValue(ctx, browserKey{}, request)
 }
-
-var _ contentapi.SecurityHandler = (*Security)(nil)
 
 func (s *Security) HandleAccessCookie(
 	ctx context.Context,
@@ -80,13 +72,8 @@ func (s *Security) HandleCsrfHeader(
 	if !ok {
 		return ctx, errUnauthenticated
 	}
-	request, ok := ctx.Value(browserKey{}).(browserRequest)
-	if !ok || request.originCount != 1 || request.origin != s.allowedOrigin || request.csrfHeaderCount != 1 ||
-		len(token.APIKey) != 43 || subtle.ConstantTimeCompare([]byte(request.csrfCookie), []byte(token.APIKey)) != 1 {
-		return ctx, errForbidden
-	}
-	hash := sha256.Sum256([]byte(token.APIKey))
-	if subtle.ConstantTimeCompare(hash[:], p.csrfHash[:]) != 1 {
+	request, ok := ctx.Value(browserKey{}).(*http.Request)
+	if !ok || !httpmiddleware.ValidateCSRF(request, s.allowedOrigin, token.APIKey, p.csrfHash) {
 		return ctx, errForbidden
 	}
 	return ctx, nil

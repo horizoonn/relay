@@ -67,24 +67,62 @@ func TestRestoreItemRejectsInvalidState(t *testing.T) {
 		name       string
 		invalidate func(*domain.ItemState)
 	}{
-		{"missing ID", func(s *domain.ItemState) { s.ID = uuid.Nil() }},
-		{"missing owner", func(s *domain.ItemState) { s.OwnerID = uuid.Nil() }},
-		{"missing source", func(s *domain.ItemState) { s.Source = domain.Source{} }},
-		{"invalid review status", func(s *domain.ItemState) { s.ReviewStatus = "invalid" }},
-		{"missing creation time", func(s *domain.ItemState) { s.CreatedAt = time.Time{} }},
-		{"missing update time", func(s *domain.ItemState) { s.UpdatedAt = time.Time{} }},
-		{"missing capture time", func(s *domain.ItemState) { s.LastCapturedAt = time.Time{} }},
-		{"zero Keep time", func(s *domain.ItemState) { s.KeptAt = new(time.Time) }},
-		{"Later without time", func(s *domain.ItemState) { s.ReviewStatus = domain.ReviewLater }},
-		{"Later time without status", func(s *domain.ItemState) { at := s.CreatedAt; s.LaterAt = &at }},
-		{"blank title", func(s *domain.ItemState) { s.DisplayTitle = " " }},
+		{
+			name:       "missing ID",
+			invalidate: func(s *domain.ItemState) { s.ID = uuid.Nil() },
+		},
+		{
+			name:       "missing owner",
+			invalidate: func(s *domain.ItemState) { s.OwnerID = uuid.Nil() },
+		},
+		{
+			name:       "missing source",
+			invalidate: func(s *domain.ItemState) { s.Source = domain.Source{} },
+		},
+		{
+			name:       "invalid review status",
+			invalidate: func(s *domain.ItemState) { s.ReviewStatus = "invalid" },
+		},
+		{
+			name:       "missing creation time",
+			invalidate: func(s *domain.ItemState) { s.CreatedAt = time.Time{} },
+		},
+		{
+			name:       "missing update time",
+			invalidate: func(s *domain.ItemState) { s.UpdatedAt = time.Time{} },
+		},
+		{
+			name:       "missing capture time",
+			invalidate: func(s *domain.ItemState) { s.LastCapturedAt = time.Time{} },
+		},
+		{
+			name:       "zero Keep time",
+			invalidate: func(s *domain.ItemState) { s.KeptAt = new(time.Time) },
+		},
+		{
+			name:       "Later without time",
+			invalidate: func(s *domain.ItemState) { s.ReviewStatus = domain.ReviewLater },
+		},
+		{
+			name:       "Later time without status",
+			invalidate: func(s *domain.ItemState) { at := s.CreatedAt; s.LaterAt = &at },
+		},
+		{
+			name:       "blank title",
+			invalidate: func(s *domain.ItemState) { s.DisplayTitle = " " },
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			item := newItem(t)
 			state := domain.ItemState{
-				ID: item.ID(), OwnerID: item.OwnerID(), Source: item.Source(),
-				ReviewStatus: domain.ReviewNone, CreatedAt: item.CreatedAt(), UpdatedAt: item.UpdatedAt(), LastCapturedAt: item.LastCapturedAt(),
+				ID:             item.ID(),
+				OwnerID:        item.OwnerID(),
+				Source:         item.Source(),
+				ReviewStatus:   domain.ReviewNone,
+				CreatedAt:      item.CreatedAt(),
+				UpdatedAt:      item.UpdatedAt(),
+				LastCapturedAt: item.LastCapturedAt(),
 			}
 			tt.invalidate(&state)
 			got, err := domain.RestoreItem(state)
@@ -104,13 +142,13 @@ func TestItemKeepLater(t *testing.T) {
 	created := item.CreatedAt()
 	kept := created.Add(time.Hour)
 	later := kept.Add(time.Hour)
-	if err := item.SetKeep(true, kept); err != nil {
+	if _, err := item.SetKeep(true, kept); err != nil {
 		t.Fatal(err)
 	}
-	if err := item.SetReviewStatus(domain.ReviewLater, later); err != nil {
+	if _, err := item.SetReviewStatus(domain.ReviewLater, later); err != nil {
 		t.Fatal(err)
 	}
-	if err := item.SetKeep(false, later.Add(time.Hour)); err != nil {
+	if _, err := item.SetKeep(false, later.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if item.Keep() || item.ReviewStatus() != domain.ReviewLater {
@@ -122,7 +160,7 @@ func TestItemKeepLater(t *testing.T) {
 	if !item.LastCapturedAt().Equal(created) {
 		t.Fatal("Keep/Later mutation changed LastCapturedAt")
 	}
-	if err := item.SetReviewStatus(domain.ReviewDone, later.Add(2*time.Hour)); err != nil {
+	if _, err := item.SetReviewStatus(domain.ReviewDone, later.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := item.LaterAt(); ok || item.ReviewStatus() != domain.ReviewDone {
@@ -138,10 +176,10 @@ func TestItemNoOp(t *testing.T) {
 	item := newItem(t)
 	created := item.CreatedAt()
 	first := created.Add(time.Hour)
-	if err := item.SetKeep(true, first); err != nil {
+	if _, err := item.SetKeep(true, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := item.SetKeep(true, first.Add(time.Hour)); err != nil {
+	if _, err := item.SetKeep(true, first.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := item.KeptAt(); !ok || !got.Equal(first) {
@@ -150,22 +188,39 @@ func TestItemNoOp(t *testing.T) {
 	if !item.UpdatedAt().Equal(first) {
 		t.Fatal("no-op Keep changed UpdatedAt")
 	}
-	if err := item.SetDisplayTitle("My title", first.Add(time.Hour)); err != nil {
+	if _, err := item.SetDisplayTitle("My title", first.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	updated := item.UpdatedAt()
-	if err := item.SetDisplayTitle("My title", updated.Add(time.Hour)); err != nil {
+	if _, err := item.SetDisplayTitle("My title", updated.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := item.ClearDisplayTitle(updated.Add(2 * time.Hour)); err != nil {
+	if _, err := item.ClearDisplayTitle(updated.Add(2 * time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	cleared := item.UpdatedAt()
-	if err := item.ClearDisplayTitle(cleared.Add(time.Hour)); err != nil {
+	if _, err := item.ClearDisplayTitle(cleared.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if item.DisplayTitle() != "" || !item.UpdatedAt().Equal(cleared) || !item.LastCapturedAt().Equal(created) {
 		t.Fatal("title no-op or clear changed unrelated timestamps")
+	}
+}
+
+func TestMutationsReportChangesWithIdenticalTimestamps(t *testing.T) {
+	item := newItem(t)
+	now := item.CreatedAt()
+	changed, err := item.SetKeep(true, now)
+	if err != nil || !changed {
+		t.Fatal("Keep change was lost at the same timestamp", err)
+	}
+	changed, err = item.SetReviewStatus(domain.ReviewLater, now)
+	if err != nil || !changed {
+		t.Fatal("Later change was lost at the same timestamp", err)
+	}
+	changed, err = item.SetReviewStatus(domain.ReviewLater, now.Add(time.Hour))
+	if err != nil || changed || !item.UpdatedAt().Equal(now) {
+		t.Fatal("no-op reported a mutation", err)
 	}
 }
 
@@ -195,28 +250,32 @@ func TestItemInvalidMutation(t *testing.T) {
 		{
 			name: "invalid status",
 			mutate: func(item *domain.Item) error {
-				return item.SetReviewStatus("unknown", time.Date(2026, 9, 23, 13, 0, 0, 0, time.UTC))
+				_, err := item.SetReviewStatus("unknown", time.Date(2026, 9, 23, 13, 0, 0, 0, time.UTC))
+				return err
 			},
 			wantErr: domain.ErrInvalidReviewStatus,
 		},
 		{
 			name: "blank title",
 			mutate: func(item *domain.Item) error {
-				return item.SetDisplayTitle(" \t ", time.Date(2026, 9, 23, 13, 0, 0, 0, time.UTC))
+				_, err := item.SetDisplayTitle(" \t ", time.Date(2026, 9, 23, 13, 0, 0, 0, time.UTC))
+				return err
 			},
 			wantErr: domain.ErrInvalidDisplayTitle,
 		},
 		{
 			name: "NUL in title",
 			mutate: func(item *domain.Item) error {
-				return item.SetDisplayTitle("a\x00b", item.CreatedAt())
+				_, err := item.SetDisplayTitle("a\x00b", item.CreatedAt())
+				return err
 			},
 			wantErr: domain.ErrInvalidDisplayTitle,
 		},
 		{
 			name: "zero keep time",
 			mutate: func(item *domain.Item) error {
-				return item.SetKeep(true, time.Time{})
+				_, err := item.SetKeep(true, time.Time{})
+				return err
 			},
 			wantErr: domain.ErrInvalidItem,
 		},

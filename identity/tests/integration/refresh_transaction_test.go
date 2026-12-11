@@ -9,8 +9,9 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/horizoonn/relay/platform/pkg/postgres"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"

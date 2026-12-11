@@ -8,13 +8,14 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
+
 	"github.com/horizoonn/relay/platform/pkg/httpmetrics"
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"github.com/horizoonn/relay/platform/pkg/httpprobe"
 	platformpg "github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
-	"github.com/prometheus/client_golang/prometheus"
-	"go.uber.org/zap"
 
 	smtpclient "github.com/horizoonn/relay/identity/internal/client/smtp"
 	"github.com/horizoonn/relay/identity/internal/config"

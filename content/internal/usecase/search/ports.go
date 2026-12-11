@@ -27,6 +27,8 @@ const (
 	MatchURLExact
 	MatchURLPrefix
 	MatchURLSubstring
+	MatchDescription
+	MatchBody
 )
 
 type Anchor struct {

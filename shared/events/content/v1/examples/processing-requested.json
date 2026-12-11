@@ -1,0 +1,12 @@
+{
+  "event_id": "00000000-0000-0000-0000-000000000001",
+  "event_type": "content.processing.requested.v1",
+  "schema_version": 1,
+  "occurred_at": "2026-10-10T10:00:00Z",
+  "item_id": "00000000-0000-0000-0000-000000000002",
+  "item_version": 1,
+  "correlation_id": "capture-request-17",
+  "run_id": "00000000-0000-0000-0000-000000000003",
+  "generation": 1,
+  "operation": "extract_web"
+}

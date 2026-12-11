@@ -5,11 +5,13 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/content/internal/domain"
+	"github.com/horizoonn/relay/content/internal/usecase"
 )
 
 type Command struct {
 	OwnerID        uuid.UUID
 	IdempotencyKey string
+	CorrelationID  string
 	SourceType     domain.SourceType
 	URL            string
 	Text           string
@@ -25,7 +27,8 @@ type Result struct {
 type Service struct {
 	items       ItemRepository
 	idempotency IdempotencyRepository
-	transactor  Transactor
+	transactor  usecase.Transactor
+	processing  ProcessingRepository
 	now         func() time.Time
 	newID       func() uuid.UUID
 }
@@ -33,12 +36,14 @@ type Service struct {
 func NewService(
 	items ItemRepository,
 	idempotency IdempotencyRepository,
-	transactor Transactor,
+	processing ProcessingRepository,
+	transactor usecase.Transactor,
 ) *Service {
 	return &Service{
 		items:       items,
 		idempotency: idempotency,
 		transactor:  transactor,
+		processing:  processing,
 		now:         time.Now,
 		newID:       uuid.New,
 	}

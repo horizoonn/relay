@@ -1,0 +1,47 @@
+type: object
+nullable: true
+additionalProperties: false
+description: Accepted snapshot with its own origin; it can belong to an earlier generation
+  during or after Retry.
+required:
+- run_id
+- generation
+- result_id
+- metadata
+- coverage
+- limitations
+- extractor_version
+- processed_at
+- plain_text
+properties:
+  run_id:
+    $ref: ./item_id.yaml
+  generation:
+    type: integer
+    format: int64
+    minimum: 1
+  result_id:
+    $ref: ./item_id.yaml
+  metadata:
+    $ref: ./enrichment_metadata.yaml
+  coverage:
+    $ref: ./enrichment_coverage.yaml
+  limitations:
+    type: array
+    uniqueItems: true
+    maxItems: 4
+    items:
+      $ref: ./processing_limitation.yaml
+  extractor_version:
+    type: string
+    minLength: 1
+  processed_at:
+    type: string
+    format: date-time
+  plain_text:
+    type: string
+    nullable: true
+    minLength: 1
+    maxLength: 262144
+    description: Accepted body only; at most 256 KiB UTF-8, enforced as bytes by the
+      server. Null when body is unavailable.

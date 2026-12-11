@@ -17,8 +17,9 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 
 	"github.com/horizoonn/relay/content/internal/app"
 	"github.com/horizoonn/relay/content/internal/config"
@@ -53,7 +54,26 @@ func TestAppStartupAndProbes(t *testing.T) {
 	}), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
+	pool, dbctx := testPool(t)
+	eventID, aggregateID := uuid.New(), uuid.New()
+	if _, seedErr := pool.Exec(
+		dbctx,
+		`INSERT INTO content.outbox(event_id,event_type,aggregate_id,event_version,payload,created_at,next_attempt_at,published_at)
+ VALUES($1,'content.item.deleted.v1',$2,1,'{}',now()-interval '31 days',now()-interval '31 days',now()-interval '31 days')`,
+		eventID,
+		aggregateID,
+	); seedErr != nil {
+		t.Fatal(seedErr)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if _, cleanupErr := pool.Exec(cleanupCtx, `DELETE FROM content.outbox WHERE event_id=$1`, eventID); cleanupErr != nil {
+			t.Error(cleanupErr)
+		}
+	})
 	cfg := config.Config{
+		ProcessingRetentionEnabled: true,
 		Redis: config.RedisConfig{
 			Address:        "127.0.0.1:1",
 			Timeout:        100 * time.Millisecond,
@@ -132,6 +152,24 @@ func TestAppStartupAndProbes(t *testing.T) {
 		case <-tick.C:
 		case <-deadline.C:
 			t.Fatal("Content did not become ready")
+		}
+	}
+	for {
+		var events int
+		if queryErr := pool.QueryRow(
+			dbctx,
+			`SELECT count(*) FROM content.outbox WHERE event_id=$1`,
+			eventID,
+		).Scan(&events); queryErr != nil {
+			t.Fatal(queryErr)
+		}
+		if events == 0 {
+			break
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("retention worker did not expire published history")
 		}
 	}
 	issuer, err := accessjwt.NewIssuer("integration", private)

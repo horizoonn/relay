@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 
-	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 	"github.com/ogen-go/ogen/middleware"
+
+	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
 	contentlimit "github.com/horizoonn/relay/content/internal/ratelimit"
 )
@@ -37,7 +38,7 @@ func rateLimitScope(operation string) (contentlimit.Scope, error) {
 	switch operation {
 	case contentapi.CaptureItemOperation:
 		return contentlimit.Capture, nil
-	case contentapi.PatchItemOperation, contentapi.DeleteItemOperation:
+	case contentapi.PatchItemOperation, contentapi.DeleteItemOperation, contentapi.RetryItemProcessingOperation:
 		return contentlimit.Write, nil
 	case contentapi.GetItemOperation, contentapi.ListRecentItemsOperation,
 		contentapi.ListLibraryItemsOperation, contentapi.ListLaterItemsOperation:

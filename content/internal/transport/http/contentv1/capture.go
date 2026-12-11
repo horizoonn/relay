@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
 	captureusecase "github.com/horizoonn/relay/content/internal/usecase/capture"
@@ -23,6 +23,7 @@ func (h *Handler) CaptureItem(
 	command := captureusecase.Command{
 		OwnerID:        owner,
 		IdempotencyKey: params.IdempotencyKey,
+		CorrelationID:  httpmiddleware.RequestID(ctx),
 	}
 	switch req.Type {
 	case contentapi.URLCaptureRequestCaptureRequest:

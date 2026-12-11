@@ -1,0 +1,59 @@
+parameters:
+- $ref: ../components/parameters/item_id.yaml
+post:
+  operationId: RetryItemProcessing
+  summary: Retry URL processing
+  description: Failed or limited ready starts a new run (202). Pending/processing
+    coalesces to the current run (200). Fully ready returns 409 PROCESSING_RETRY_NOT_ALLOWED.
+    A URL without an intent returns 409 PROCESSING_NOT_INITIALIZED; text returns 422
+    PROCESSING_NOT_SUPPORTED. Missing/foreign/deleted Items return ITEM_NOT_FOUND
+    before receipt replay. Mandatory Idempotency-Key is owner/operation scoped; replay
+    reproduces the saved receipt. Uses the Write rate budget. No request body is accepted.
+  tags:
+  - Processing
+  security:
+  - accessCookie: []
+    csrfHeader: []
+  parameters:
+  - $ref: ../components/parameters/idempotency_key.yaml
+  responses:
+    '200':
+      description: The current run was reused; no new work created.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/x_request_id.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/coalesced_processing_retry_receipt.yaml
+    '202':
+      description: A new run was created atomically with its publication intent.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/x_request_id.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/started_processing_retry_receipt.yaml
+    '400':
+      $ref: ../components/responses/problem.yaml
+    '401':
+      $ref: ../components/responses/problem.yaml
+    '403':
+      $ref: ../components/responses/problem.yaml
+    '404':
+      $ref: ../components/responses/problem.yaml
+    '409':
+      $ref: ../components/responses/problem.yaml
+    '413':
+      $ref: ../components/responses/problem.yaml
+    '422':
+      $ref: ../components/responses/problem.yaml
+    '429':
+      $ref: ../components/responses/problem.yaml
+    '500':
+      $ref: ../components/responses/problem.yaml
+    '503':
+      $ref: ../components/responses/problem.yaml
+    default:
+      $ref: ../components/responses/problem.yaml

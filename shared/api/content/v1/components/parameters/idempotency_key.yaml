@@ -2,8 +2,9 @@ name: Idempotency-Key
 in: header
 required: true
 description: |
-  Client-generated key for Capture retry safety. It is scoped by authenticated
-  owner and operation and retained for seven days.
+  Client-generated key for Capture or Processing Retry safety. It is scoped by authenticated
+  owner and operation. Capture receipts are retained for seven days; Processing Retry
+  receipts are retained for 24 hours.
 schema:
   type: string
   minLength: 1

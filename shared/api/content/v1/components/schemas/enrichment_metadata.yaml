@@ -1,0 +1,49 @@
+type: object
+additionalProperties: false
+properties:
+  title:
+    type: string
+    nullable: true
+    minLength: 1
+    maxLength: 512
+    description: At most 512 Unicode code points.
+  description:
+    type: string
+    nullable: true
+    minLength: 1
+    maxLength: 8192
+    description: At most 8 KiB UTF-8; the server enforces the byte limit.
+  site_name:
+    type: string
+    nullable: true
+    minLength: 1
+    maxLength: 256
+    description: At most 256 Unicode code points.
+  author:
+    type: string
+    nullable: true
+    minLength: 1
+    maxLength: 256
+    description: At most 256 Unicode code points.
+  image_url:
+    type: string
+    nullable: true
+    minLength: 1
+    maxLength: 4096
+    description: Absolute HTTP(S) URL without credentials, at most 4 KiB UTF-8.
+  favicon_url:
+    type: string
+    nullable: true
+    minLength: 1
+    maxLength: 4096
+    description: Absolute HTTP(S) URL without credentials, at most 4 KiB UTF-8.
+  canonical_url:
+    type: string
+    nullable: true
+    minLength: 1
+    maxLength: 4096
+    description: Absolute HTTP(S) URL without credentials, at most 4 KiB UTF-8.
+  published_at:
+    type: string
+    format: date-time
+    nullable: true

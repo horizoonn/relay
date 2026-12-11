@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"uuid"
 
+	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 )
 
 type fakeVerifier struct {
@@ -82,12 +85,11 @@ func TestSecurityCSRFOrigin(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := s.HandleCsrfHeader(withBrowserRequest(ctx, browserRequest{
-				origin:          tt.origin,
-				csrfCookie:      testCSRF,
-				originCount:     1,
-				csrfHeaderCount: 1,
-			}), contentapi.CaptureItemOperation,
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/items", nil)
+			req.Header.Set("Origin", tt.origin)
+			req.Header.Set("X-CSRF-Token", tt.csrf)
+			req.AddCookie(&http.Cookie{Name: httpmiddleware.CSRFCookieName, Value: testCSRF})
+			_, err := s.HandleCsrfHeader(withBrowserRequest(ctx, req), contentapi.CaptureItemOperation,
 				contentapi.CsrfHeader{
 					APIKey: tt.csrf,
 				})

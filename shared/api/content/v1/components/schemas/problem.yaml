@@ -36,6 +36,9 @@ properties:
       - TOO_MANY_REQUESTS
       - INTERNAL_ERROR
       - SERVICE_UNAVAILABLE
+      - PROCESSING_NOT_INITIALIZED
+      - PROCESSING_NOT_SUPPORTED
+      - PROCESSING_RETRY_NOT_ALLOWED
   detail:
     type: string
     minLength: 1

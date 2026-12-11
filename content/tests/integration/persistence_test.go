@@ -10,11 +10,11 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/horizoonn/relay/platform/pkg/postgres"
+
 	"github.com/horizoonn/relay/content/internal/domain"
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
@@ -100,7 +100,7 @@ func TestURLUniquePerOwner(t *testing.T) {
 	cleanupOwner(t, pool, owner)
 	cleanupOwner(t, pool, other)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
 	source, err := domain.NewURLSource("https://example.com/" + uuid.New().String())
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +195,7 @@ func TestCaptureRollback(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
 	command := capture.Command{
 		OwnerID:        owner,
 		IdempotencyKey: "same-key",
@@ -259,8 +259,8 @@ func TestConcurrentSameKeyCapture(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
-	svc := capture.NewService(repo, repo, tx)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
+	svc := capture.NewService(repo, repo, repo, tx)
 	command := capture.Command{
 		OwnerID:        owner,
 		IdempotencyKey: "same-key",
@@ -270,16 +270,32 @@ func TestConcurrentSameKeyCapture(t *testing.T) {
 	reached, release := make(chan int32, 1), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	held := holdBeforeCommit{TxManager: tx, reached: reached, release: release}
-	firstService := capture.NewService(repo, repo, held)
+	held := holdBeforeCommit{
+		TxManager: tx,
+		reached:   reached,
+		release:   release,
+	}
+	firstService := capture.NewService(repo, repo, repo, held)
 	type captureResult struct {
 		value capture.Result
 		err   error
 	}
 	firstDone, secondDone := make(chan captureResult, 1), make(chan captureResult, 1)
-	go func() { result, err := firstService.Capture(ctx, command); firstDone <- captureResult{result, err} }()
+	go func() {
+		result, err := firstService.Capture(ctx, command)
+		firstDone <- captureResult{
+			result,
+			err,
+		}
+	}()
 	pid := awaitHeldTransaction(t, ctx, reached)
-	go func() { result, err := svc.Capture(ctx, command); secondDone <- captureResult{result, err} }()
+	go func() {
+		result, err := svc.Capture(ctx, command)
+		secondDone <- captureResult{
+			result,
+			err,
+		}
+	}()
 	waitForLockWait(t, ctx, pool, pid)
 	unblock()
 	a, b := <-firstDone, <-secondDone
@@ -349,7 +365,7 @@ func TestSearchCasefoldOwnerScope(t *testing.T) {
 	cleanupOwner(t, pool, owner)
 	cleanupOwner(t, pool, other)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
 	create := func(owner uuid.UUID, title, body string) uuid.UUID {
 		t.Helper()
 		source, err := domain.NewTextSource(body)
@@ -361,7 +377,7 @@ func TestSearchCasefoldOwnerScope(t *testing.T) {
 			t.Fatal(err)
 		}
 		if title != "" {
-			if titleErr := value.SetDisplayTitle(title, time.Now().UTC()); titleErr != nil {
+			if _, titleErr := value.SetDisplayTitle(title, time.Now().UTC()); titleErr != nil {
 				t.Fatal(titleErr)
 			}
 		}

@@ -1,0 +1,37 @@
+type: object
+nullable: true
+additionalProperties: false
+description: Current run, independent of the accepted enrichment. Null or omitted
+  for text and URLs without an initialized intent. Active states have null outcome/error_code
+  and no limitations.
+required:
+- run_id
+- generation
+- state
+- outcome
+- limitations
+- error_code
+properties:
+  run_id:
+    $ref: ./item_id.yaml
+  generation:
+    type: integer
+    format: int64
+    minimum: 1
+  state:
+    type: string
+    enum:
+    - pending
+    - processing
+    - ready
+    - failed
+  outcome:
+    $ref: ./processing_outcome.yaml
+  limitations:
+    type: array
+    uniqueItems: true
+    maxItems: 4
+    items:
+      $ref: ./processing_limitation.yaml
+  error_code:
+    $ref: ./processing_error_code.yaml

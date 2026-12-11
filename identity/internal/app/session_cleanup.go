@@ -4,8 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/horizoonn/relay/platform/pkg/logger"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/logger"
 )
 
 const (

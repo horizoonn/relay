@@ -10,10 +10,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/horizoonn/relay/platform/pkg/httpmetrics"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/httpmetrics"
 )
 
 type App struct {

@@ -13,11 +13,11 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
+	"github.com/horizoonn/relay/platform/pkg/postgres"
+
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
 
@@ -90,7 +90,7 @@ func TestSearchPerformance(t *testing.T) {
 		t.Fatalf("analyze performance fixture as migrator: %v", err)
 	}
 
-	repo := contentrepo.NewRepository(func(context.Context) postgres.Executor {
+	repo := newTestRepository(func(context.Context) postgres.Executor {
 		return pool
 	}, 30*time.Second)
 	service := search.NewService(repo)
@@ -146,6 +146,7 @@ func TestSearchPerformance(t *testing.T) {
 			}
 		})
 	}
+	t.Run("accepted body corpus", testAcceptedBodySearchPerformance)
 }
 
 func seedSearchPerformance(
@@ -217,4 +218,95 @@ func logSearchPlan(
 		t.Fatal(err)
 	}
 	t.Logf("EXPLAIN (ANALYZE, BUFFERS):\n%s", plan.String())
+}
+
+func testAcceptedBodySearchPerformance(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cfg, err := pgxpool.ParseConfig(os.Getenv("RELAY_CONTENT_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal("invalid database configuration")
+	}
+	trace := &searchQueryTrace{}
+	cfg.ConnConfig.Tracer = trace
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	owner := uuid.New()
+	cleanupOwner(t, pool, owner)
+	if _, err := pool.Exec(
+		ctx,
+		`INSERT INTO content.items(id,owner_id,source_type,original_url,normalized_url,normalized_url_hash,review_status,created_at,updated_at,last_captured_at)
+ SELECT gen_random_uuid(),$1,'url',url,url,sha256(convert_to(url,'UTF8')),'none',now(),now(),now() FROM generate_series(1,1000)n
+ CROSS JOIN LATERAL(SELECT 'https://example.com/search-body/'||n AS url) u`,
+		owner,
+	); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Repeat("Concurrency workers transactions durable enrichment article content. ", 150)
+	started := time.Now()
+	if _, err := pool.Exec(
+		ctx,
+		`INSERT INTO content.item_enrichments(item_id,run_id,generation,result_id,title,description,plain_text,metadata_available,body_available,text_truncated,extractor_version,processed_at)
+ SELECT id,gen_random_uuid(),1,gen_random_uuid(),'Saved card','Generic article',$2,true,true,false,'performance',now() FROM content.items WHERE owner_id=$1`,
+		owner,
+		body,
+	); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("accepted snapshots=1000 body_bytes=%d insertion_with_projections=%s", len(body), time.Since(started))
+	maintenance, err := pgx.Connect(ctx, os.Getenv("RELAY_CONTENT_TEST_MIGRATOR_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = maintenance.Close(context.Background()) }()
+	for _, table := range []string{"content.items", "content.item_enrichments"} {
+		if _, err := maintenance.Exec(ctx, "ANALYZE "+table); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	repo := newTestRepository(func(context.Context) postgres.Executor { return pool }, 5*time.Second)
+	for _, tc := range []struct {
+		query   string
+		matches int
+	}{{
+		query:   "absentneedle",
+		matches: 0,
+	}, {
+		query:   "workers",
+		matches: 20,
+	}} {
+		trace.mu.Lock()
+		trace.armed = true
+		trace.mu.Unlock()
+		started = time.Now()
+		page, err := repo.Search(ctx, search.Params{
+			OwnerID: owner,
+			Query:   tc.query,
+			Limit:   20,
+		})
+		elapsed := time.Since(started)
+		if err != nil || len(page.Items) != tc.matches {
+			t.Fatal(tc.query, len(page.Items), err)
+		}
+		t.Logf(
+			"items=1000 accepted_body_bytes=%d query=%q matches=%d query_wall=%s repository_timeout=5s",
+			len(body),
+			tc.query,
+			len(page.Items),
+			elapsed,
+		)
+		logSearchPlan(t, ctx, pool, trace)
+	}
+	var tableBytes, indexBytes int64
+	if err := pool.QueryRow(
+		ctx,
+		`SELECT pg_table_size('content.item_enrichments'),pg_indexes_size('content.item_enrichments')`,
+	).Scan(&tableBytes, &indexBytes); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("enrichment_relation_bytes=%d index_bytes=%d (all rows in isolated database)", tableBytes, indexBytes)
 }

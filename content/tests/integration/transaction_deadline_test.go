@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 	"github.com/horizoonn/relay/platform/pkg/postgres"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestTransactionPoolDeadline(t *testing.T) {

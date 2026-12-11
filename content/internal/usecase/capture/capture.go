@@ -2,14 +2,13 @@ package capture
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"time"
 	"uuid"
 
 	"github.com/horizoonn/relay/content/internal/domain"
+	"github.com/horizoonn/relay/content/internal/usecase"
 )
 
 func (s *Service) Capture(
@@ -19,7 +18,7 @@ func (s *Service) Capture(
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if command.OwnerID == uuid.Nil() || !validKey(command.IdempotencyKey) {
+	if command.OwnerID == uuid.Nil() || !usecase.ValidIdempotencyKey(command.IdempotencyKey) {
 		return Result{}, ErrInvalidCommand
 	}
 	source, err := sourceFromCommand(command)
@@ -92,7 +91,7 @@ func replayResult(
 		return Result{}, ErrIdempotencyKeyReused
 	}
 	if record.ItemID == uuid.Nil() || (record.Outcome != OutcomeCreated && record.Outcome != OutcomeReused) {
-		return Result{}, fmt.Errorf("incomplete capture receipt")
+		return Result{}, errors.New("incomplete capture receipt")
 	}
 	return Result{
 		ItemID:  record.ItemID,
@@ -121,13 +120,18 @@ func (s *Service) captureItem(
 			return Result{}, fmt.Errorf("insert item: %w", createErr)
 		}
 		if created {
+			if source.Type == domain.SourceURL {
+				if err := s.startProcessing(ctx, item, command.CorrelationID, now); err != nil {
+					return Result{}, err
+				}
+			}
 			return Result{
 				ItemID:  item.ID(),
 				Outcome: OutcomeCreated,
 			}, nil
 		}
 		if source.Type != domain.SourceURL {
-			return Result{}, fmt.Errorf("text capture unexpectedly conflicted")
+			return Result{}, errors.New("text capture unexpectedly conflicted")
 		}
 		existing, findErr := s.items.FindByNormalizedURL(ctx, command.OwnerID, source.NormalizedURL)
 		if errors.Is(findErr, ErrURLItemNotFound) {
@@ -151,7 +155,7 @@ func (s *Service) reuseURLItem(
 	existing domain.Item,
 ) (Result, error) {
 	if existing.OwnerID() != command.OwnerID {
-		return Result{}, fmt.Errorf("URL item owner mismatch")
+		return Result{}, errors.New("URL item owner mismatch")
 	}
 	existingSource := existing.Source()
 	if existingSource.Type != domain.SourceURL || existingSource.NormalizedURL != source.NormalizedURL {
@@ -184,54 +188,4 @@ func sourceFromCommand(command Command) (domain.Source, error) {
 	default:
 		return domain.Source{}, ErrInvalidCommand
 	}
-}
-
-func validKey(key string) bool {
-	if len(key) < 1 || len(key) > 128 {
-		return false
-	}
-	for i := 0; i < len(key); i++ {
-		if key[i] < ' ' || key[i] > '~' {
-			return false
-		}
-	}
-	return true
-}
-
-const currentFingerprintVersion int16 = 1
-
-var errUnsupportedFingerprintVersion = errors.New("unsupported fingerprint version")
-
-func commandFingerprint(source domain.Source, keep, later bool) [32]byte {
-	value := source.Text
-	if source.Type == domain.SourceURL {
-		value = source.OriginalURL
-	}
-	data := make([]byte, 0, len(value)+32)
-	for _, part := range [...]string{"capture/v1", string(source.Type), value} {
-		data = binary.AppendUvarint(data, uint64(len(part)))
-		data = append(data, part...)
-	}
-	if keep {
-		data = append(data, 1)
-	} else {
-		data = append(data, 0)
-	}
-	if later {
-		data = append(data, 1)
-	} else {
-		data = append(data, 0)
-	}
-	return sha256.Sum256(data)
-}
-
-func fingerprintForVersion(
-	version int16,
-	source domain.Source,
-	keep, later bool,
-) ([32]byte, error) {
-	if version != currentFingerprintVersion {
-		return [32]byte{}, fmt.Errorf("%w: %d", errUnsupportedFingerprintVersion, version)
-	}
-	return commandFingerprint(source, keep, later), nil
 }

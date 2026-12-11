@@ -6,6 +6,9 @@ run:
   issues-exit-code: 1
   tests: true
   modules-download-mode: readonly
+  build-tags:
+    - integration
+    - component
 
 issues:
   max-issues-per-linter: 0
@@ -16,11 +19,9 @@ linters:
   default: standard
 
   enable:
-    # Security
     - bidichk
     - gosec
 
-    # HTTP / context
     - bodyclose
     - containedctx
     - contextcheck
@@ -28,14 +29,12 @@ linters:
     - noctx
     - nosprintfhostport
 
-    # Errors
     - errchkjson
     - errname
     - errorlint
     - nilerr
     - nilnil
 
-    # Correctness
     - durationcheck
     - exhaustive
     - gocheckcompilerdirectives
@@ -47,18 +46,19 @@ linters:
     - unparam
     - wastedassign
 
-    # Maintainability
     - cyclop
     - dupl
     - forbidigo
+    - misspell
+    - modernize
     - nolintlint
+    - perfsprint
+    - revive
 
-    # Tests
     - testifylint
     - thelper
     - usetesting
 
-    # Database
     - sqlclosecheck
 
   settings:
@@ -74,11 +74,36 @@ linters:
         - pattern: '^print(ln)?$'
         - pattern: '^fmt\.Print.*$'
           msg: use the project logger instead of fmt.Print*
+        - pattern: '^http\.DefaultClient$'
+          msg: construct an *http.Client with explicit timeouts instead of http.DefaultClient
 
     nolintlint:
       allow-unused: false
       require-explanation: true
       require-specific: true
+
+    revive:
+      rules:
+        - name: context-as-argument
+          arguments:
+            - allowTypesBefore: "*testing.T,*testing.B"
+        - name: empty-block
+        - name: error-naming
+        - name: error-strings
+        - name: indent-error-flow
+        - name: receiver-naming
+        - name: superfluous-else
+        - name: unexported-return
+        - name: unused-parameter
+        - name: var-naming
+
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1020
+        - -ST1021
+        - -ST1022
 
   exclusions:
     generated: strict
@@ -101,6 +126,7 @@ formatters:
       sections:
         - standard
         - default
+        - prefix(github.com/horizoonn/relay)
         - localmodule
 
   exclusions:

@@ -3,10 +3,11 @@ package ratelimit
 import (
 	"time"
 
-	platformlimit "github.com/horizoonn/relay/platform/pkg/ratelimit"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
+
+	platformlimit "github.com/horizoonn/relay/platform/pkg/ratelimit"
 )
 
 type Scope string

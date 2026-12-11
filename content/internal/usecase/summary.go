@@ -8,6 +8,8 @@ import (
 )
 
 type ItemSummary struct {
+	Processing       *ProcessingView
+	Enrichment       *EnrichmentSummary
 	ID               uuid.UUID
 	SourceType       domain.SourceType
 	DisplayTitle     string

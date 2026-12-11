@@ -11,7 +11,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/ratelimit"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
 	contentlimit "github.com/horizoonn/relay/content/internal/ratelimit"
 )
@@ -42,6 +42,12 @@ func TestContentRouteRateLimits(t *testing.T) {
 			body:   `{"source_type":"text","text":"content"}`,
 			media:  "application/json",
 			scope:  contentlimit.Capture,
+		},
+		{
+			name:   "processing retry",
+			method: http.MethodPost,
+			path:   "/api/v1/items/00000000-0000-0000-0000-000000000002/processing/retry",
+			scope:  contentlimit.Write,
 		},
 		{
 			name:   "patch",

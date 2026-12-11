@@ -7,17 +7,37 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"go.uber.org/zap"
 
+	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
+	"github.com/horizoonn/relay/platform/pkg/httpprobe"
+	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
+
+	"github.com/horizoonn/relay/content/internal/client/kafka"
 	"github.com/horizoonn/relay/content/internal/config"
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
+	"github.com/horizoonn/relay/content/internal/observability"
+	contentpg "github.com/horizoonn/relay/content/internal/repository/postgres"
 	contenthttp "github.com/horizoonn/relay/content/internal/transport/http/contentv1"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	"github.com/horizoonn/relay/content/internal/usecase/collection"
 	"github.com/horizoonn/relay/content/internal/usecase/item"
+	"github.com/horizoonn/relay/content/internal/usecase/outbox"
+	"github.com/horizoonn/relay/content/internal/usecase/processing"
+	"github.com/horizoonn/relay/content/internal/usecase/republish"
+	"github.com/horizoonn/relay/content/internal/usecase/retention"
 	"github.com/horizoonn/relay/content/internal/usecase/search"
+	"github.com/horizoonn/relay/content/internal/worker"
+)
+
+const (
+	dbQueryTimeout        = 5 * time.Second
+	httpRequestDeadline   = 15 * time.Second
+	httpMaxHeaderBytes    = 16 << 10
+	httpReadHeaderTimeout = 5 * time.Second
+	httpReadTimeout       = 15 * time.Second
+	httpWriteTimeout      = 30 * time.Second
+	httpIdleTimeout       = 60 * time.Second
 )
 
 func New(
@@ -31,7 +51,7 @@ func New(
 	if log == nil {
 		return nil, errors.New("logger is required")
 	}
-	verifier, err := newAccessVerifier(cfg.Access)
+	verifier, err := accessjwt.LoadVerifier(cfg.Access.PublicKeyFiles)
 	if err != nil {
 		return nil, fmt.Errorf("initialize access verifier: %w", err)
 	}
@@ -55,9 +75,11 @@ func New(
 	}()
 
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
-	captureService := capture.NewService(repo, repo, tx)
-	itemService := item.NewService(repo, tx)
+	repo := contentpg.NewRepository(tx.Executor, dbQueryTimeout)
+
+	metrics := observability.New(repo.OutboxStats)
+	captureService := capture.NewService(repo, repo, repo, tx)
+	itemService := item.NewService(repo, repo, tx)
 	collectionService := collection.NewService(repo)
 	searchService := search.NewService(repo)
 	cursors, err := contenthttp.NewCursorCodec([]byte(cfg.HTTP.CursorKey))
@@ -65,7 +87,13 @@ func New(
 		return nil, fmt.Errorf("initialize cursor codec: %w", err)
 	}
 	handler, err := contenthttp.NewHandler(
-		captureService, itemService, collectionService, searchService, cursors, log,
+		captureService,
+		itemService,
+		collectionService,
+		searchService,
+		processing.NewService(repo, repo, tx),
+		cursors,
+		log,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Content HTTP handler: %w", err)
@@ -79,20 +107,56 @@ func New(
 		log:             log,
 		pool:            pool,
 		redis:           client,
-		receipts:        repo,
+		receipts:        worker.NewReceiptCleanup(repo, log),
 		shutdownTimeout: cfg.App.ShutdownTimeout,
 	}
+	if cfg.ProcessingRetentionEnabled {
+		a.cleaner = worker.NewCleaner(metrics.Cleaner(retention.NewService(repo, tx)), log)
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", contenthttp.Healthz)
-	mux.HandleFunc("GET /readyz", contenthttp.Readyz(a.checkReadiness))
-	mux.Handle("/", httpmiddleware.Deadline(api, 15*time.Second))
+	mux.HandleFunc("GET /healthz", httpprobe.Healthz)
+	mux.HandleFunc("GET /readyz", httpprobe.Readyz(a.checkReadiness))
+	mux.Handle("/", httpmiddleware.Deadline(api, httpRequestDeadline))
 	a.server = &http.Server{
 		Addr:              cfg.HTTP.Address,
-		Handler:           httpmiddleware.AccessLog(log, mux),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		Handler:           httpmiddleware.AccessLogWithObserver(log, mux, metrics.ObserveHTTP),
+		MaxHeaderBytes:    httpMaxHeaderBytes,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		ReadTimeout:       httpReadTimeout,
+		WriteTimeout:      httpWriteTimeout,
+		IdleTimeout:       httpIdleTimeout,
+	}
+	if cfg.HTTP.MetricsAddress != "" {
+		a.metricsAddress = cfg.HTTP.MetricsAddress
+		a.metricsHandler = metrics.Handler()
+	}
+	if cfg.ProcessingGRPC.Enabled {
+		a.processingServer, err = newProcessingServer(
+			cfg.ProcessingGRPC,
+			processing.NewInternalService(repo, repo, tx),
+			log,
+		)
+		if err != nil {
+			return nil, err
+		}
+		a.processingAddress = cfg.ProcessingGRPC.Address
+	}
+	if cfg.Outbox.Enabled {
+		publisher, err := kafka.NewPublisher(cfg.Outbox.Brokers)
+		if err != nil {
+			return nil, fmt.Errorf("initialize Outbox publisher: %w", err)
+		}
+		var republisher *republish.Service
+		if cfg.Outbox.RepublishEnabled {
+			republisher = republish.NewService(repo, tx)
+		}
+		a.outbox = worker.NewOutbox(
+			contentpg.NewOutboxLeader(pool),
+			outbox.NewService(repo, metrics.Publisher(publisher)),
+			republisher,
+			log,
+		)
+		a.closePublisher = publisher.Close
 	}
 	closePool = false
 	return a, nil

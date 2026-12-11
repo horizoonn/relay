@@ -3,8 +3,12 @@ get:
   summary: Search active Items
   description: |
     Search is case-insensitive. One- and two-code-point queries search
-    DisplayTitle exact/prefix only. Longer queries use deterministic field and
-    match tiers defined by the Stage 1 API design baseline.
+    user and accepted extracted titles using exact/prefix matching only.
+    Longer queries rank both titles (exact, prefix, substring), existing text and URL
+    matches, then accepted description and body. Description/body use full-text AND
+    per simple/Russian/English configuration, with OR between configurations.
+    Failed or retained results keep the previous accepted search data. Search cursors
+    from the previous ranking version are rejected as invalid.
   tags:
     - Collections
   parameters:

@@ -1,6 +1,7 @@
 package contentv1
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,12 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/horizoonn/relay/platform/pkg/ratelimit"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/ratelimit"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	"github.com/horizoonn/relay/content/internal/usecase/item"
+	"github.com/horizoonn/relay/content/internal/usecase/processing"
 )
 
 func TestWrappedUsecaseErrors(t *testing.T) {
@@ -44,6 +47,36 @@ func TestWrappedUsecaseErrors(t *testing.T) {
 			code:   contentapi.ProblemCodeINVALIDREQUEST,
 		},
 		{
+			name:   "Retry unsupported",
+			err:    processing.ErrNotSupported,
+			status: http.StatusUnprocessableEntity,
+			code:   contentapi.ProblemCodePROCESSINGNOTSUPPORTED,
+		},
+		{
+			name:   "Retry not initialized",
+			err:    processing.ErrNotInitialized,
+			status: http.StatusConflict,
+			code:   contentapi.ProblemCodePROCESSINGNOTINITIALIZED,
+		},
+		{
+			name:   "Retry not allowed",
+			err:    processing.ErrRetryNotAllowed,
+			status: http.StatusConflict,
+			code:   contentapi.ProblemCodePROCESSINGRETRYNOTALLOWED,
+		},
+		{
+			name:   "Retry idempotency conflict",
+			err:    processing.ErrIdempotencyKeyReused,
+			status: http.StatusConflict,
+			code:   contentapi.ProblemCodeIDEMPOTENCYKEYREUSED,
+		},
+		{
+			name:   "Retry invalid command",
+			err:    processing.ErrInvalidRequest,
+			status: http.StatusBadRequest,
+			code:   contentapi.ProblemCodeINVALIDREQUEST,
+		},
+		{
 			name: "rate limit",
 			err: &ratelimit.ExceededError{
 				RetryAfter: 1500 * time.Millisecond,
@@ -51,6 +84,12 @@ func TestWrappedUsecaseErrors(t *testing.T) {
 			status: http.StatusTooManyRequests,
 			code:   contentapi.ProblemCodeTOOMANYREQUESTS,
 			retry:  "2",
+		},
+		{
+			name:   "deadline exceeded maps to 503",
+			err:    context.DeadlineExceeded,
+			status: http.StatusServiceUnavailable,
+			code:   contentapi.ProblemCodeSERVICEUNAVAILABLE,
 		},
 		{
 			name:   "internal failure",

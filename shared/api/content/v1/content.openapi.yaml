@@ -4,7 +4,7 @@ info:
   title: Relay Content API
   version: 1.0.0
   description: |
-    Public HTTP contract for Relay Content Stage 1.
+    Public HTTP contract for Relay Content.
 
     The API captures URL and text sources, exposes Item user context, and provides
     Recent, Library, Later, and Search read surfaces. The authenticated owner is
@@ -24,6 +24,8 @@ tags:
     description: Capture immutable URL or text sources.
   - name: Items
     description: Read, update, and delete owner-scoped Items.
+  - name: Processing
+    description: Retry owner-scoped URL processing and read accepted enrichment.
   - name: Collections
     description: Read owner-scoped Recent, Library, Later, and Search views.
 
@@ -32,7 +34,7 @@ security:
 
 x-ogen:
   target: ./shared/pkg/openapi/content/v1
-  package: content_v1
+  package: contentapi
   clean: true
 
 paths:
@@ -48,6 +50,8 @@ paths:
     $ref: ./paths/items_search.yaml
   /api/v1/items/{item_id}:
     $ref: ./paths/item_by_id.yaml
+  /api/v1/items/{item_id}/processing/retry:
+    $ref: ./paths/item_processing_retry.yaml
 
 components:
   securitySchemes:

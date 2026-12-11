@@ -3,7 +3,7 @@ package contentv1
 import (
 	"fmt"
 
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
 	"github.com/horizoonn/relay/content/internal/usecase"
@@ -44,6 +44,8 @@ func toAPIItem(item domain.Item) (contentapi.Item, error) {
 func toAPISummary(item usecase.ItemSummary) contentapi.ItemSummary {
 	result := contentapi.ItemSummary{
 		ID:               contentapi.ItemID(item.ID),
+		Processing:       toAPIProcessing(item.Processing),
+		Enrichment:       toAPIEnrichment(item.Enrichment),
 		SourceType:       contentapi.ItemSourceType(item.SourceType),
 		Preview:          item.Preview,
 		PreviewTruncated: item.PreviewTruncated,

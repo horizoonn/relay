@@ -1,0 +1,13 @@
+type: object
+additionalProperties: false
+required:
+- metadata_available
+- body_available
+- text_truncated
+properties:
+  metadata_available:
+    type: boolean
+  body_available:
+    type: boolean
+  text_truncated:
+    type: boolean

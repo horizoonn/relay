@@ -12,6 +12,7 @@ CREATE TABLE content.items (
 
     display_title       TEXT,
     review_status       TEXT        NOT NULL,
+    event_version       BIGINT      NOT NULL DEFAULT 0,
 
     created_at          TIMESTAMPTZ NOT NULL,
     updated_at          TIMESTAMPTZ NOT NULL,
@@ -49,6 +50,9 @@ CREATE TABLE content.items (
 
     CONSTRAINT items_review_status_chk
         CHECK (review_status IN ('none', 'later', 'done')),
+
+    CONSTRAINT items_event_version_chk
+        CHECK (event_version >= 0),
 
     CONSTRAINT items_later_at_shape_chk
         CHECK ((review_status = 'later') = (later_at IS NOT NULL))
