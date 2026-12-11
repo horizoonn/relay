@@ -43,6 +43,18 @@ func LoadPrivateKey(path string) (ed25519.PrivateKey, error) {
 	return private, nil
 }
 
+func LoadVerifier(paths map[string]string) (*Verifier, error) {
+	keys := make(map[string]ed25519.PublicKey, len(paths))
+	for id, path := range paths {
+		key, err := LoadPublicKey(path)
+		if err != nil {
+			return nil, fmt.Errorf("load access public key %q: %w", id, err)
+		}
+		keys[id] = key
+	}
+	return NewVerifier(keys)
+}
+
 func loadKeyPEM(path, blockType string) (*pem.Block, error) {
 	file, err := os.Open(path) //nolint:gosec // Operator-configured path, never a token header or request value.
 	if err != nil {
@@ -69,4 +81,18 @@ func loadKeyPEM(path, blockType string) (*pem.Block, error) {
 		return nil, errors.New("access key must contain one PEM block of the expected type without headers or trailing data")
 	}
 	return block, nil
+}
+
+func validKeyID(value string) bool {
+	if len(value) == 0 || len(value) > 64 {
+		return false
+	}
+	for _, char := range value {
+		if (char < 'a' || char > 'z') &&
+			(char < 'A' || char > 'Z') &&
+			(char < '0' || char > '9') && char != '-' && char != '_' {
+			return false
+		}
+	}
+	return true
 }
