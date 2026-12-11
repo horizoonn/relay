@@ -1,34 +1,34 @@
 package contentv1
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json/v2"
-	"errors"
-	"fmt"
 	"time"
 	"uuid"
+
+	platformcursor "github.com/horizoonn/relay/platform/pkg/cursor"
 
 	"github.com/horizoonn/relay/content/internal/usecase/collection"
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
 
-var ErrInvalidCursor = errors.New("invalid cursor")
+var ErrInvalidCursor = platformcursor.ErrInvalid
 
-const cursorVersion = 1
+const (
+	cursorVersion       = 1
+	searchCursorVersion = 2
+	maxCursorLength     = 2048
+)
 
 type CursorCodec struct {
-	key []byte
+	codec *platformcursor.Codec
 }
 
 func NewCursorCodec(key []byte) (*CursorCodec, error) {
-	if len(key) < 32 {
-		return nil, errors.New("cursor signing key must contain at least 32 bytes")
+	codec, err := platformcursor.NewCodec(key, maxCursorLength)
+	if err != nil {
+		return nil, err
 	}
-	return &CursorCodec{
-		key: append([]byte(nil), key...),
-	}, nil
+	return &CursorCodec{codec: codec}, nil
 }
 
 type cursorPayload struct {
@@ -50,7 +50,7 @@ func (c *CursorCodec) EncodeCollection(
 		Version: cursorVersion,
 		Owner:   owner,
 		Surface: surface,
-		At:      anchor.At,
+		At:      anchor.At.UTC(),
 		ID:      anchor.ID,
 	})
 }
@@ -77,11 +77,11 @@ func (c *CursorCodec) EncodeSearch(
 	anchor search.Anchor,
 ) (string, error) {
 	return c.encode(cursorPayload{
-		Version: cursorVersion,
+		Version: searchCursorVersion,
 		Owner:   owner,
 		Surface: "search",
 		Query:   sha256.Sum256([]byte(query)),
-		At:      anchor.LastCapturedAt,
+		At:      anchor.LastCapturedAt.UTC(),
 		ID:      anchor.ID,
 		Tier:    anchor.Tier,
 	})
@@ -93,7 +93,7 @@ func (c *CursorCodec) DecodeSearch(
 	query string,
 ) (search.Anchor, error) {
 	p, err := c.decode(value)
-	if err != nil || p.Version != cursorVersion || p.Owner != owner ||
+	if err != nil || p.Version != searchCursorVersion || p.Owner != owner ||
 		p.Surface != "search" || p.Query != sha256.Sum256([]byte(query)) {
 		return search.Anchor{}, ErrInvalidCursor
 	}
@@ -105,35 +105,17 @@ func (c *CursorCodec) DecodeSearch(
 }
 
 func (c *CursorCodec) encode(p cursorPayload) (string, error) {
-	data, err := json.Marshal(p)
-	if err != nil {
-		return "", fmt.Errorf("encode cursor: %w", err)
-	}
-	mac := hmac.New(sha256.New, c.key)
-	_, _ = mac.Write(data)
-	return base64.RawURLEncoding.EncodeToString(append(data, mac.Sum(nil)...)), nil
+	return c.codec.Encode(p)
 }
 
 func (c *CursorCodec) decode(value string) (cursorPayload, error) {
-	if len(value) == 0 || len(value) > 2048 {
-		return cursorPayload{}, ErrInvalidCursor
-	}
-	buf, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil || len(buf) <= sha256.Size {
-		return cursorPayload{}, ErrInvalidCursor
-	}
-	data, signature := buf[:len(buf)-sha256.Size], buf[len(buf)-sha256.Size:]
-	mac := hmac.New(sha256.New, c.key)
-	_, _ = mac.Write(data)
-	if !hmac.Equal(signature, mac.Sum(nil)) {
-		return cursorPayload{}, ErrInvalidCursor
-	}
 	var p cursorPayload
-	if err := json.Unmarshal(data, &p); err != nil {
+	if err := c.codec.Decode(value, &p); err != nil {
 		return cursorPayload{}, ErrInvalidCursor
 	}
 	if p.At.IsZero() || p.ID == uuid.Nil() {
 		return cursorPayload{}, ErrInvalidCursor
 	}
+	p.At = p.At.UTC()
 	return p, nil
 }

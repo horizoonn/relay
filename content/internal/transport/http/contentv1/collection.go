@@ -3,11 +3,11 @@ package contentv1
 import (
 	"context"
 	"fmt"
-	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
+	"github.com/horizoonn/relay/content/internal/usecase"
 	"github.com/horizoonn/relay/content/internal/usecase/collection"
 )
 
@@ -79,32 +79,32 @@ func (h *Handler) listCollection(
 	if err != nil {
 		return nil, err
 	}
-	return collectionPage(owner, surface, page, h.cursors, httpmiddleware.RequestID(ctx))
+	var nextCursor string
+	if page.Next != nil {
+		nextCursor, err = h.cursors.EncodeCollection(owner, surface, *page.Next)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return buildItemPage(page.Items, nextCursor, httpmiddleware.RequestID(ctx)), nil
 }
 
-func collectionPage(
-	owner uuid.UUID,
-	surface string,
-	page collection.Page,
-	codec *CursorCodec,
-	id string,
-) (*contentapi.ItemPageHeaders, error) {
-	items := make([]contentapi.ItemSummary, 0, len(page.Items))
-	for _, item := range page.Items {
-		items = append(items, toAPISummary(item))
+func buildItemPage(
+	summaries []usecase.ItemSummary,
+	nextCursor, requestID string,
+) *contentapi.ItemPageHeaders {
+	items := make([]contentapi.ItemSummary, 0, len(summaries))
+	for _, summary := range summaries {
+		items = append(items, toAPISummary(summary))
 	}
 	response := contentapi.ItemPage{
 		Items: items,
 	}
-	if page.Next != nil {
-		cursor, err := codec.EncodeCollection(owner, surface, *page.Next)
-		if err != nil {
-			return nil, err
-		}
-		response.NextCursor = contentapi.NewOptString(cursor)
+	if nextCursor != "" {
+		response.NextCursor = contentapi.NewOptString(nextCursor)
 	}
 	return &contentapi.ItemPageHeaders{
-		XRequestID: id,
+		XRequestID: requestID,
 		Response:   response,
-	}, nil
+	}
 }

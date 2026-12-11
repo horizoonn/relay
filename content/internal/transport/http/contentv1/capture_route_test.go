@@ -13,6 +13,7 @@ import (
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	"github.com/horizoonn/relay/content/internal/usecase/collection"
 	"github.com/horizoonn/relay/content/internal/usecase/item"
+	"github.com/horizoonn/relay/content/internal/usecase/processing"
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
 
@@ -103,10 +104,11 @@ func TestCaptureRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler, err := NewHandler(
-		capture.NewService(store, store, routeTx{}),
-		item.NewService(&routeStore{}, routeTx{}),
+		capture.NewService(store, store, store, routeTx{}),
+		item.NewService(&routeStore{}, routeProcessingStore{}, routeTx{}),
 		collection.NewService(&routeReader{}),
 		search.NewService(&routeSearch{}),
+		processing.NewService(&routeStore{}, routeProcessingStore{}, routeTx{}),
 		codec,
 		testLogger(),
 	)

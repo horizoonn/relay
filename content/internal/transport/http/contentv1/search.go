@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	contentapi "github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
@@ -35,22 +35,12 @@ func (h *Handler) SearchItems(
 	if err != nil {
 		return nil, err
 	}
-	items := make([]contentapi.ItemSummary, 0, len(page.Items))
-	for _, item := range page.Items {
-		items = append(items, toAPISummary(item))
-	}
-	response := contentapi.ItemPage{
-		Items: items,
-	}
+	var nextCursor string
 	if page.Next != nil {
-		cursor, err := h.cursors.EncodeSearch(owner, query, *page.Next)
+		nextCursor, err = h.cursors.EncodeSearch(owner, query, *page.Next)
 		if err != nil {
 			return nil, err
 		}
-		response.NextCursor = contentapi.NewOptString(cursor)
 	}
-	return &contentapi.ItemPageHeaders{
-		XRequestID: httpmiddleware.RequestID(ctx),
-		Response:   response,
-	}, nil
+	return buildItemPage(page.Items, nextCursor, httpmiddleware.RequestID(ctx)), nil
 }

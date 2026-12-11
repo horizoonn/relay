@@ -17,6 +17,7 @@ import (
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	"github.com/horizoonn/relay/content/internal/usecase/collection"
 	"github.com/horizoonn/relay/content/internal/usecase/item"
+	"github.com/horizoonn/relay/content/internal/usecase/processing"
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
 
@@ -28,9 +29,12 @@ var (
 )
 
 type routeStore struct {
-	item    domain.Item
-	deleted bool
-	updates int
+	processing *usecase.ProcessingView
+	enrichment *usecase.EnrichmentSummary
+	plainText  string
+	item       domain.Item
+	deleted    bool
+	updates    int
 }
 
 func (s *routeStore) Get(
@@ -52,10 +56,9 @@ func (s *routeStore) GetForUpdate(
 	return s.Get(ctx, ownerID, itemID)
 }
 
-func (s *routeStore) Patch(
+func (s *routeStore) Update(
 	_ context.Context,
 	value domain.Item,
-	_ item.PatchFields,
 ) error {
 	s.item = value
 	s.updates++
@@ -167,10 +170,11 @@ func newRouteFixtureWithOwner(
 	}
 	captureStore := newCaptureRouteStore()
 	handler, err := NewHandler(
-		capture.NewService(captureStore, captureStore, routeTx{}),
-		item.NewService(store, routeTx{}),
+		capture.NewService(captureStore, captureStore, captureStore, routeTx{}),
+		item.NewService(store, routeProcessingStore{}, routeTx{}),
 		collection.NewService(reader),
 		search.NewService(searchRepo),
+		processing.NewService(store, routeProcessingStore{}, routeTx{}),
 		codec,
 		testLogger(),
 	)
@@ -321,12 +325,12 @@ func TestPatchFields(t *testing.T) {
 			fixture := newRouteFixture(t)
 			value := fixture.store.item
 			if tt.initialTitle != "" {
-				if err := value.SetDisplayTitle(tt.initialTitle, value.CreatedAt()); err != nil {
+				if _, err := value.SetDisplayTitle(tt.initialTitle, value.CreatedAt()); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if tt.initialKeep {
-				if err := value.SetKeep(true, value.CreatedAt()); err != nil {
+				if _, err := value.SetKeep(true, value.CreatedAt()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -557,4 +561,17 @@ func TestPatchInvalidInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (s *routeStore) GetDetail(
+	ctx context.Context,
+	ownerID, itemID uuid.UUID,
+) (usecase.ItemDetail, error) {
+	item, err := s.Get(ctx, ownerID, itemID)
+	return usecase.ItemDetail{
+		Item:       item,
+		Processing: s.processing,
+		Enrichment: s.enrichment,
+		PlainText:  s.plainText,
+	}, err
 }

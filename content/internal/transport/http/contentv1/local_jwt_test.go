@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 )
 
