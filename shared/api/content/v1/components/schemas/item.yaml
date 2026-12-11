@@ -19,6 +19,10 @@ properties:
     maxLength: 256
     pattern: '^[^\x00]*$'
     description: User title override. Omitted when no override exists; whitespace-only values are invalid.
+  processing:
+    $ref: ./item_processing.yaml
+  enrichment:
+    $ref: ./item_enrichment.yaml
   keep:
     type: boolean
   review_status:

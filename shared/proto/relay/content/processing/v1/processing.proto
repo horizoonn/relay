@@ -1,0 +1,222 @@
+syntax = "proto3";
+
+package relay.content.processing.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/horizoonn/relay/shared/pkg/proto/relay/content/processing/v1;processingv1";
+
+// ContentProcessingService authorizes work and applies results through Content.
+// All calls require service authentication; no RPC provides arbitrary Item access.
+service ContentProcessingService {
+  // BeginProcessing registers an application attempt of the current run.
+  rpc BeginProcessing(BeginProcessingRequest) returns (BeginProcessingResponse);
+  // ApplyProcessingResult applies an immutable result through its delivery attempt.
+  rpc ApplyProcessingResult(ApplyProcessingResultRequest) returns (ApplyProcessingResultResponse);
+  // GetProcessingStates reconciles at most 100 targets without Source or body.
+  rpc GetProcessingStates(GetProcessingStatesRequest) returns (GetProcessingStatesResponse);
+}
+
+// ProcessingPhase uses a closed v1 set; unspecified is not a valid request value.
+enum ProcessingPhase {
+  PROCESSING_PHASE_UNSPECIFIED = 0;
+  PROCESSING_PHASE_EXTRACT = 1;
+  PROCESSING_PHASE_DELIVER = 2;
+}
+
+// ProcessingState uses a closed v1 set; unspecified is not a valid request value.
+enum ProcessingState {
+  PROCESSING_STATE_UNSPECIFIED = 0;
+  PROCESSING_STATE_PENDING = 1;
+  PROCESSING_STATE_PROCESSING = 2;
+  PROCESSING_STATE_READY = 3;
+  PROCESSING_STATE_FAILED = 4;
+}
+
+// ProcessingOutcome uses a closed v1 set; unspecified is not a valid request value.
+enum ProcessingOutcome {
+  PROCESSING_OUTCOME_UNSPECIFIED = 0;
+  PROCESSING_OUTCOME_READY = 1;
+  PROCESSING_OUTCOME_FAILED = 2;
+}
+
+// ProcessingLimitation uses a closed v1 set; unspecified is not a valid request value.
+enum ProcessingLimitation {
+  PROCESSING_LIMITATION_UNSPECIFIED = 0;
+  PROCESSING_LIMITATION_PARSER_TIMEOUT = 1;
+  PROCESSING_LIMITATION_PARSER_ERROR = 2;
+  PROCESSING_LIMITATION_BODY_REJECTED = 3;
+  PROCESSING_LIMITATION_TEXT_TRUNCATED = 4;
+}
+
+// ProcessingErrorCode uses a closed v1 set; unspecified means no error for ready.
+enum ProcessingErrorCode {
+  PROCESSING_ERROR_CODE_UNSPECIFIED = 0;
+  PROCESSING_ERROR_CODE_INVALID_URL = 1;
+  PROCESSING_ERROR_CODE_BLOCKED_DESTINATION = 2;
+  PROCESSING_ERROR_CODE_FETCH_TIMEOUT = 3;
+  PROCESSING_ERROR_CODE_FETCH_UNAVAILABLE = 4;
+  PROCESSING_ERROR_CODE_HTTP_ACCESS_DENIED = 5;
+  PROCESSING_ERROR_CODE_HTTP_NOT_FOUND = 6;
+  PROCESSING_ERROR_CODE_HTTP_RATE_LIMITED = 7;
+  PROCESSING_ERROR_CODE_UNSUPPORTED_MEDIA_TYPE = 8;
+  PROCESSING_ERROR_CODE_RESPONSE_TOO_LARGE = 9;
+  PROCESSING_ERROR_CODE_PARSER_TIMEOUT = 10;
+  PROCESSING_ERROR_CODE_PARSER_ERROR = 11;
+  PROCESSING_ERROR_CODE_NO_USEFUL_CONTENT = 12;
+  PROCESSING_ERROR_CODE_INTERNAL_ERROR = 13;
+}
+
+// SnapshotDecision uses a closed v1 set; unspecified is not a valid request value.
+enum SnapshotDecision {
+  SNAPSHOT_DECISION_UNSPECIFIED = 0;
+  SNAPSHOT_DECISION_ACCEPTED = 1;
+  SNAPSHOT_DECISION_RETAINED = 2;
+  SNAPSHOT_DECISION_NONE = 3;
+}
+
+// BeginProcessingStatus uses a closed v1 set; unspecified is not a valid request value.
+enum BeginProcessingStatus {
+  BEGIN_PROCESSING_STATUS_UNSPECIFIED = 0;
+  BEGIN_PROCESSING_STATUS_STARTED = 1;
+  BEGIN_PROCESSING_STATUS_ALREADY_COMPLETED = 2;
+  BEGIN_PROCESSING_STATUS_STALE_GENERATION = 3;
+  BEGIN_PROCESSING_STATUS_STALE_ATTEMPT = 4;
+}
+
+// ApplyProcessingResultStatus uses a closed v1 set; unspecified is not a valid request value.
+enum ApplyProcessingResultStatus {
+  APPLY_PROCESSING_RESULT_STATUS_UNSPECIFIED = 0;
+  APPLY_PROCESSING_RESULT_STATUS_APPLIED = 1;
+  APPLY_PROCESSING_RESULT_STATUS_ALREADY_APPLIED = 2;
+  APPLY_PROCESSING_RESULT_STATUS_STALE = 3;
+}
+
+// ProcessingStaleReason uses a closed v1 set; unspecified is not a valid request value.
+enum ProcessingStaleReason {
+  PROCESSING_STALE_REASON_UNSPECIFIED = 0;
+  PROCESSING_STALE_REASON_RUN = 1;
+  PROCESSING_STALE_REASON_ATTEMPT = 2;
+}
+
+// ProcessingTargetStatus uses a closed v1 set; unspecified is not a valid request value.
+enum ProcessingTargetStatus {
+  PROCESSING_TARGET_STATUS_UNSPECIFIED = 0;
+  PROCESSING_TARGET_STATUS_CURRENT = 1;
+  PROCESSING_TARGET_STATUS_OBSOLETE = 2;
+  PROCESSING_TARGET_STATUS_NOT_FOUND = 3;
+}
+
+// ProcessingTarget identifies one Item run. UUIDs and positive BIGINT generation are required.
+message ProcessingTarget {
+  string item_id = 1;
+  string run_id = 2;
+  int64 generation = 3;
+}
+
+// ProcessingAttempt identifies a registered execution, separately from River attempts.
+message ProcessingAttempt {
+  ProcessingTarget target = 1;
+  int64 attempt_no = 2;
+  string attempt_token = 3;
+  ProcessingPhase phase = 4;
+}
+
+// SourceURL is returned only for STARTED extract attempts.
+message SourceURL {
+  string original_url = 1;
+  string normalized_url = 2;
+}
+
+// EnrichmentMetadata contains normalized metadata; absent strings are empty on the wire.
+// Title is at most 512 code points; author/site name 256; description 8 KiB UTF-8.
+// Metadata URLs are absolute HTTP(S), without credentials, at most 4 KiB each.
+message EnrichmentMetadata {
+  string title = 1;
+  string description = 2;
+  string site_name = 3;
+  string author = 4;
+  string image_url = 5;
+  string favicon_url = 6;
+  string canonical_url = 7;
+  // Absent when unknown; the Go zero instant (0001-01-01T00:00:00Z) is invalid.
+  google.protobuf.Timestamp published_at = 8;
+}
+
+// EnrichmentCoverage describes useful extracted data; truncation requires body.
+message EnrichmentCoverage {
+  bool metadata_available = 1;
+  bool body_available = 2;
+  bool text_truncated = 3;
+}
+
+// ProcessingResult is immutable for a run. schema_version must equal 1.
+// plain_text is bounded to 256 KiB UTF-8. Limitations form a set.
+// Result hashing excludes request identity and protobuf unknown fields.
+message ProcessingResult {
+  uint32 schema_version = 1;
+  ProcessingOutcome outcome = 2;
+  EnrichmentMetadata metadata = 3;
+  string plain_text = 4;
+  EnrichmentCoverage coverage = 5;
+  repeated ProcessingLimitation limitations = 6;
+  string extractor_version = 7;
+  ProcessingErrorCode error_code = 8;
+}
+
+// ProcessingResultReceipt retains terminal identity without text or Source.
+message ProcessingResultReceipt {
+  string result_id = 1;
+  bytes payload_hash = 2;
+  ProcessingOutcome outcome = 3;
+  SnapshotDecision snapshot_decision = 4;
+}
+
+// BeginProcessingRequest registers an attempt; invalid identity/phase yields INVALID_ARGUMENT.
+message BeginProcessingRequest {
+  ProcessingAttempt attempt = 1;
+}
+
+// BeginProcessingResponse returns fencing information without disclosure for stale targets.
+// ALREADY_COMPLETED contains a receipt. Only STARTED extract contains source.
+message BeginProcessingResponse {
+  BeginProcessingStatus status = 1;
+  int64 current_attempt_no = 2;
+  SourceURL source = 3;
+  ProcessingResultReceipt receipt = 4;
+}
+
+// ApplyProcessingResultRequest delivers one result. payload_hash must contain 32 SHA-256 bytes.
+// Unknown target yields NOT_FOUND. Conflicting terminal result yields FAILED_PRECONDITION.
+message ApplyProcessingResultRequest {
+  ProcessingAttempt attempt = 1;
+  string result_id = 2;
+  bytes payload_hash = 3;
+  ProcessingResult result = 4;
+}
+
+// ApplyProcessingResultResponse separates successful replay from stale execution.
+message ApplyProcessingResultResponse {
+  ApplyProcessingResultStatus status = 1;
+  SnapshotDecision snapshot_decision = 2;
+  ProcessingStaleReason stale_reason = 3;
+}
+
+// GetProcessingStatesRequest contains 1 to 100 targets, preserving request order in responses.
+message GetProcessingStatesRequest {
+  repeated ProcessingTarget targets = 1;
+}
+
+// ProcessingTargetState exposes no Source, metadata or body, including for obsolete targets.
+message ProcessingTargetState {
+  ProcessingTarget target = 1;
+  ProcessingTargetStatus status = 2;
+  ProcessingState state = 3;
+  int64 current_attempt_no = 4;
+  ProcessingResultReceipt receipt = 5;
+}
+
+// GetProcessingStatesResponse has one entry per requested target.
+message GetProcessingStatesResponse {
+  repeated ProcessingTargetState states = 1;
+}

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "outcome": "PROCESSING_OUTCOME_READY",
+  "metadata": {
+    "title": "Русский текст <>&",
+    "publishedAt": "2026-10-10T10:00:00.123Z"
+  },
+  "plainText": "first\n\n    fmt.Println(\"hi\")\nsecond",
+  "coverage": {
+    "metadataAvailable": true,
+    "bodyAvailable": true,
+    "textTruncated": true
+  },
+  "limitations": [
+    "PROCESSING_LIMITATION_TEXT_TRUNCATED",
+    "PROCESSING_LIMITATION_PARSER_ERROR"
+  ],
+  "extractorVersion": "fixture-v1"
+}

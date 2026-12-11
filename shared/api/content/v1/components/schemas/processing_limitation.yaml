@@ -1,0 +1,6 @@
+type: string
+enum:
+- parser_timeout
+- parser_error
+- body_rejected
+- text_truncated

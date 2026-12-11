@@ -28,6 +28,10 @@ properties:
   preview_truncated:
     type: boolean
     description: True when the source display string contains more than 512 Unicode code points.
+  processing:
+    $ref: ./item_processing.yaml
+  enrichment:
+    $ref: ./item_enrichment_summary.yaml
   keep:
     type: boolean
   review_status:

@@ -1,0 +1,17 @@
+type: string
+nullable: true
+enum:
+- invalid_url
+- blocked_destination
+- fetch_timeout
+- fetch_unavailable
+- http_access_denied
+- http_not_found
+- http_rate_limited
+- unsupported_media_type
+- response_too_large
+- parser_timeout
+- parser_error
+- no_useful_content
+- internal_error
+- null

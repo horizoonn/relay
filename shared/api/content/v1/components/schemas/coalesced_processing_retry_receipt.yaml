@@ -1,0 +1,20 @@
+type: object
+additionalProperties: false
+required:
+- item_id
+- run_id
+- generation
+- outcome
+properties:
+  item_id:
+    $ref: ./item_id.yaml
+  run_id:
+    $ref: ./item_id.yaml
+  generation:
+    type: integer
+    format: int64
+    minimum: 1
+  outcome:
+    type: string
+    enum:
+    - coalesced

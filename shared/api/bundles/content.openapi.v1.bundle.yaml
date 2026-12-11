@@ -3,7 +3,7 @@ info:
   title: Relay Content API
   version: 1.0.0
   description: |
-    Public HTTP contract for Relay Content Stage 1.
+    Public HTTP contract for Relay Content.
 
     The API captures URL and text sources, exposes Item user context, and provides
     Recent, Library, Later, and Search read surfaces. The authenticated owner is
@@ -23,6 +23,8 @@ tags:
     description: Capture immutable URL or text sources.
   - name: Items
     description: Read, update, and delete owner-scoped Items.
+  - name: Processing
+    description: Retry owner-scoped URL processing and read accepted enrichment.
   - name: Collections
     description: Read owner-scoped Recent, Library, Later, and Search views.
 paths:
@@ -190,8 +192,12 @@ paths:
       summary: Search active Items
       description: |
         Search is case-insensitive. One- and two-code-point queries search
-        DisplayTitle exact/prefix only. Longer queries use deterministic field and
-        match tiers defined by the Stage 1 API design baseline.
+        user and accepted extracted titles using exact/prefix matching only.
+        Longer queries rank both titles (exact, prefix, substring), existing text and URL
+        matches, then accepted description and body. Description/body use full-text AND
+        per simple/Russian/English configuration, with OR between configurations.
+        Failed or retained results keep the previous accepted search data. Search cursors
+        from the previous ranking version are rejected as invalid.
       tags:
         - Collections
       parameters:
@@ -338,6 +344,61 @@ paths:
           $ref: '#/components/responses/problem'
         default:
           $ref: '#/components/responses/problem'
+  /api/v1/items/{item_id}/processing/retry:
+    parameters:
+      - $ref: '#/components/parameters/item_id'
+    post:
+      operationId: RetryItemProcessing
+      summary: Retry URL processing
+      description: Failed or limited ready starts a new run (202). Pending/processing coalesces to the current run (200). Fully ready returns 409 PROCESSING_RETRY_NOT_ALLOWED. A URL without an intent returns 409 PROCESSING_NOT_INITIALIZED; text returns 422 PROCESSING_NOT_SUPPORTED. Missing/foreign/deleted Items return ITEM_NOT_FOUND before receipt replay. Mandatory Idempotency-Key is owner/operation scoped; replay reproduces the saved receipt. Uses the Write rate budget. No request body is accepted.
+      tags:
+        - Processing
+      security:
+        - accessCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/idempotency_key'
+      responses:
+        '200':
+          description: The current run was reused; no new work created.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/x_request_id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/coalesced_processing_retry_receipt'
+        '202':
+          description: A new run was created atomically with its publication intent.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/x_request_id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/started_processing_retry_receipt'
+        '400':
+          $ref: '#/components/responses/problem'
+        '401':
+          $ref: '#/components/responses/problem'
+        '403':
+          $ref: '#/components/responses/problem'
+        '404':
+          $ref: '#/components/responses/problem'
+        '409':
+          $ref: '#/components/responses/problem'
+        '413':
+          $ref: '#/components/responses/problem'
+        '422':
+          $ref: '#/components/responses/problem'
+        '429':
+          $ref: '#/components/responses/problem'
+        '500':
+          $ref: '#/components/responses/problem'
+        '503':
+          $ref: '#/components/responses/problem'
+        default:
+          $ref: '#/components/responses/problem'
 components:
   securitySchemes:
     accessCookie:
@@ -356,8 +417,9 @@ components:
       in: header
       required: true
       description: |
-        Client-generated key for Capture retry safety. It is scoped by authenticated
-        owner and operation and retained for seven days.
+        Client-generated key for Capture or Processing Retry safety. It is scoped by authenticated
+        owner and operation. Capture receipts are retained for seven days; Processing Retry
+        receipts are retained for 24 hours.
       schema:
         type: string
         minLength: 1
@@ -533,6 +595,9 @@ components:
             - TOO_MANY_REQUESTS
             - INTERNAL_ERROR
             - SERVICE_UNAVAILABLE
+            - PROCESSING_NOT_INITIALIZED
+            - PROCESSING_NOT_SUPPORTED
+            - PROCESSING_RETRY_NOT_ALLOWED
         detail:
           type: string
           minLength: 1
@@ -592,6 +657,177 @@ components:
         - url
         - text
       description: Immutable Item source kind.
+    processing_outcome:
+      type: string
+      nullable: true
+      enum:
+        - ready
+        - failed
+        - null
+    processing_limitation:
+      type: string
+      enum:
+        - parser_timeout
+        - parser_error
+        - body_rejected
+        - text_truncated
+    processing_error_code:
+      type: string
+      nullable: true
+      enum:
+        - invalid_url
+        - blocked_destination
+        - fetch_timeout
+        - fetch_unavailable
+        - http_access_denied
+        - http_not_found
+        - http_rate_limited
+        - unsupported_media_type
+        - response_too_large
+        - parser_timeout
+        - parser_error
+        - no_useful_content
+        - internal_error
+        - null
+    item_processing:
+      type: object
+      nullable: true
+      additionalProperties: false
+      description: Current run, independent of the accepted enrichment. Null or omitted for text and URLs without an initialized intent. Active states have null outcome/error_code and no limitations.
+      required:
+        - run_id
+        - generation
+        - state
+        - outcome
+        - limitations
+        - error_code
+      properties:
+        run_id:
+          $ref: '#/components/schemas/item_id'
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        state:
+          type: string
+          enum:
+            - pending
+            - processing
+            - ready
+            - failed
+        outcome:
+          $ref: '#/components/schemas/processing_outcome'
+        limitations:
+          type: array
+          uniqueItems: true
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/processing_limitation'
+        error_code:
+          $ref: '#/components/schemas/processing_error_code'
+    enrichment_metadata:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 512
+          description: At most 512 Unicode code points.
+        description:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 8192
+          description: At most 8 KiB UTF-8; the server enforces the byte limit.
+        site_name:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 256
+          description: At most 256 Unicode code points.
+        author:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 256
+          description: At most 256 Unicode code points.
+        image_url:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 4096
+          description: Absolute HTTP(S) URL without credentials, at most 4 KiB UTF-8.
+        favicon_url:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 4096
+          description: Absolute HTTP(S) URL without credentials, at most 4 KiB UTF-8.
+        canonical_url:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 4096
+          description: Absolute HTTP(S) URL without credentials, at most 4 KiB UTF-8.
+        published_at:
+          type: string
+          format: date-time
+          nullable: true
+    enrichment_coverage:
+      type: object
+      additionalProperties: false
+      required:
+        - metadata_available
+        - body_available
+        - text_truncated
+      properties:
+        metadata_available:
+          type: boolean
+        body_available:
+          type: boolean
+        text_truncated:
+          type: boolean
+    item_enrichment_summary:
+      type: object
+      nullable: true
+      additionalProperties: false
+      description: Accepted snapshot with its own origin; it can belong to an earlier generation during or after Retry.
+      required:
+        - run_id
+        - generation
+        - result_id
+        - metadata
+        - coverage
+        - limitations
+        - extractor_version
+        - processed_at
+      properties:
+        run_id:
+          $ref: '#/components/schemas/item_id'
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        result_id:
+          $ref: '#/components/schemas/item_id'
+        metadata:
+          $ref: '#/components/schemas/enrichment_metadata'
+        coverage:
+          $ref: '#/components/schemas/enrichment_coverage'
+        limitations:
+          type: array
+          uniqueItems: true
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/processing_limitation'
+        extractor_version:
+          type: string
+          minLength: 1
+        processed_at:
+          type: string
+          format: date-time
     review_status:
       type: string
       enum:
@@ -630,6 +866,10 @@ components:
         preview_truncated:
           type: boolean
           description: True when the source display string contains more than 512 Unicode code points.
+        processing:
+          $ref: '#/components/schemas/item_processing'
+        enrichment:
+          $ref: '#/components/schemas/item_enrichment_summary'
         keep:
           type: boolean
         review_status:
@@ -703,6 +943,52 @@ components:
         mapping:
           url: '#/components/schemas/url_source'
           text: '#/components/schemas/text_source'
+    item_enrichment:
+      type: object
+      nullable: true
+      additionalProperties: false
+      description: Accepted snapshot with its own origin; it can belong to an earlier generation during or after Retry.
+      required:
+        - run_id
+        - generation
+        - result_id
+        - metadata
+        - coverage
+        - limitations
+        - extractor_version
+        - processed_at
+        - plain_text
+      properties:
+        run_id:
+          $ref: '#/components/schemas/item_id'
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        result_id:
+          $ref: '#/components/schemas/item_id'
+        metadata:
+          $ref: '#/components/schemas/enrichment_metadata'
+        coverage:
+          $ref: '#/components/schemas/enrichment_coverage'
+        limitations:
+          type: array
+          uniqueItems: true
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/processing_limitation'
+        extractor_version:
+          type: string
+          minLength: 1
+        processed_at:
+          type: string
+          format: date-time
+        plain_text:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 262144
+          description: Accepted body only; at most 256 KiB UTF-8, enforced as bytes by the server. Null when body is unavailable.
     item:
       type: object
       additionalProperties: false
@@ -725,6 +1011,10 @@ components:
           maxLength: 256
           pattern: ^[^\x00]*$
           description: User title override. Omitted when no override exists; whitespace-only values are invalid.
+        processing:
+          $ref: '#/components/schemas/item_processing'
+        enrichment:
+          $ref: '#/components/schemas/item_enrichment'
         keep:
           type: boolean
         review_status:
@@ -769,6 +1059,48 @@ components:
           maxLength: 256
           pattern: ^[^\x00]*$
           description: Set a non-whitespace user title, or null to clear the override.
+    coalesced_processing_retry_receipt:
+      type: object
+      additionalProperties: false
+      required:
+        - item_id
+        - run_id
+        - generation
+        - outcome
+      properties:
+        item_id:
+          $ref: '#/components/schemas/item_id'
+        run_id:
+          $ref: '#/components/schemas/item_id'
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        outcome:
+          type: string
+          enum:
+            - coalesced
+    started_processing_retry_receipt:
+      type: object
+      additionalProperties: false
+      required:
+        - item_id
+        - run_id
+        - generation
+        - outcome
+      properties:
+        item_id:
+          $ref: '#/components/schemas/item_id'
+        run_id:
+          $ref: '#/components/schemas/item_id'
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        outcome:
+          type: string
+          enum:
+            - started
   headers:
     x_request_id:
       description: Correlation identifier assigned to the request.
@@ -808,5 +1140,5 @@ components:
             $ref: '#/components/schemas/problem'
 x-ogen:
   target: ./shared/pkg/openapi/content/v1
-  package: content_v1
+  package: contentapi
   clean: true
