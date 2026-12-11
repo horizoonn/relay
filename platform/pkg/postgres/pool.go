@@ -63,12 +63,15 @@ func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 	}
 	settings.MaxConns = cfg.MaxConns
 	settings.MinConns = cfg.MinConns
+	settings.MaxConnLifetime = 30 * time.Minute
+	settings.MaxConnIdleTime = 5 * time.Minute
+	settings.HealthCheckPeriod = time.Minute
 	settings.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
 	pool, err := pgxpool.NewWithConfig(ctx, settings)
 	if err != nil {
 		return nil, fmt.Errorf("create PostgreSQL pool: %w", err)
 	}
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		pingCtx, cancel := context.WithTimeout(ctx, cfg.ConnectTimeout)
 		err = pool.Ping(pingCtx)
 		cancel()

@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -35,17 +36,12 @@ func NewRedisLimiter(
 	return &RedisLimiter{
 		remote:    redis_rate.NewLimiter(client),
 		namespace: namespace,
-		key:       append([]byte(nil), key...),
+		key:       bytes.Clone(key),
 		timeout:   timeout,
 	}, nil
 }
 
-func (l *RedisLimiter) Allow(
-	ctx context.Context,
-	scope string,
-	subject string,
-	rule Rule,
-) error {
+func (l *RedisLimiter) Allow(ctx context.Context, scope, subject string, rule Rule) error {
 	if scope == "" || strings.ContainsRune(scope, '\x00') || subject == "" {
 		return errors.New("invalid rate limit request")
 	}
@@ -55,12 +51,12 @@ func (l *RedisLimiter) Allow(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	operation, cancel := context.WithTimeout(ctx, l.timeout)
+	opCtx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
 	mac := hmac.New(sha256.New, l.key)
 	_, _ = mac.Write([]byte(scope + "\x00" + subject))
 	key := l.namespace + ":" + scope + ":" + hex.EncodeToString(mac.Sum(nil))
-	result, err := l.remote.Allow(operation, key, redis_rate.Limit{
+	result, err := l.remote.Allow(opCtx, key, redis_rate.Limit{
 		Rate:   rule.Rate,
 		Period: rule.Period,
 		Burst:  rule.Burst,

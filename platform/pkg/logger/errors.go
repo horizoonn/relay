@@ -5,12 +5,18 @@ import (
 	"errors"
 	"net"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/zap"
 )
 
+type sqlStateError interface {
+	SQLState() string
+}
+
 func ErrorFields(err error) []zap.Field {
-	var database *pgconn.PgError
+	if err == nil {
+		return nil
+	}
+	var database sqlStateError
 	var network net.Error
 	var connection *net.OpError
 	switch {
@@ -19,7 +25,7 @@ func ErrorFields(err error) []zap.Field {
 	case errors.Is(err, context.DeadlineExceeded):
 		return []zap.Field{zap.String("error_kind", "timeout")}
 	case errors.As(err, &database):
-		return []zap.Field{zap.String("error_kind", "postgresql"), zap.String("sqlstate", database.Code)}
+		return []zap.Field{zap.String("error_kind", "postgresql"), zap.String("sqlstate", database.SQLState())}
 	case errors.As(err, &network) && network.Timeout():
 		return []zap.Field{zap.String("error_kind", "timeout")}
 	case errors.As(err, &connection):

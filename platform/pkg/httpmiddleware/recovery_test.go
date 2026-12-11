@@ -2,8 +2,10 @@ package httpmiddleware
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
@@ -71,8 +73,13 @@ func TestPanicRecovery(t *testing.T) {
 				t.Fatalf("log count=%d", logs.Len())
 			}
 			for _, entry := range logs.All() {
-				if entry.ContextMap()["error_kind"] != "panic" || len(entry.Context) != 2 {
-					t.Fatal("panic diagnostics contain unexpected data")
+				ctxMap := entry.ContextMap()
+				frames, _ := ctxMap["frames"].([]any)
+				if ctxMap["error_kind"] != "panic" || len(entry.Context) != 3 || len(frames) == 0 {
+					t.Fatal("panic diagnostics missing expected safe fields")
+				}
+				if strings.Contains(fmt.Sprint(ctxMap), "private-marker") {
+					t.Fatal("panic value leaked into recovery log")
 				}
 			}
 		})

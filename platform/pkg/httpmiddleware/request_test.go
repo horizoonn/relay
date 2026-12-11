@@ -35,6 +35,10 @@ func TestRequestIDsValidateAndPropagate(t *testing.T) {
 			values: []string{strings.Repeat("x", 129)},
 		},
 		{
+			name:   "invalid UTF-8",
+			values: []string{"a\xffb"},
+		},
+		{
 			name:   "NUL",
 			values: []string{"a\x00b"},
 		},
