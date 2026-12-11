@@ -7,12 +7,14 @@ import json
 import os
 from pathlib import Path
 import secrets
-import socket
 import subprocess
 import tempfile
 import time
 import urllib.request
 import urllib.error
+
+from delivery_scenario import check_delivery
+from ports import loopback_ports
 
 ROOT = Path(__file__).resolve().parents[2]
 os.umask(0o077)
@@ -21,19 +23,12 @@ os.umask(0o077)
 def run(args, **kwargs):
     result = subprocess.run(args, text=True, capture_output=True, **kwargs)
     if result.returncode:
-        # Emit infrastructure errors only, never captured HTTP payloads or service logs.
         lines = result.stderr.splitlines()
         infrastructure = [line for line in lines if any(term in line.lower() for term in
                           ("error response from daemon", "failed to", "invalid", "allocation", "overlap", "ports"))]
         detail = "\n".join(infrastructure[-5:])
         raise RuntimeError(f"{args[0]} exited with {result.returncode}: {detail}")
     return result.stdout
-
-
-def free_port():
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
 
 
 def proxy_subnet():
@@ -83,7 +78,6 @@ def check_content(request, compose, work, private):
     for collection in ("recent", "library", "later"):
         request(f"outage {collection}", "GET", f"/api/v1/items/{collection}", 200, jar=jars[0])
     request("outage search", "GET", f"/api/v1/items/search?q={marker}", 200, jar=jars[0])
-    # A replay is charged but leaves the original persisted Capture intact.
     replay = request("outage capture replay", "POST", "/api/v1/items", 201, body, jars[0],
                      extra_headers=["Idempotency-Key: capture-1"])
     assert replay["item_id"] == receipt["item_id"]
@@ -94,7 +88,6 @@ def check_content(request, compose, work, private):
     request("Identity outage login", "POST", "/api/v1/auth/login", 503, credentials)
     compose("stop", "identity")
     request("valid access survives Identity stop", "GET", "/api/v1/items/recent", 200, jar=jars[0])
-    # Keep production TTL unchanged. Sign a short-lived fixture with this stack's test key.
     fields = next(line.split("\t") for line in jars[0].read_text().splitlines()
                   if len(line.split("\t")) == 7 and line.split("\t")[5] == "__Host-relay_access")
     parts = fields[6].split(".")
@@ -110,8 +103,6 @@ def check_content(request, compose, work, private):
     short_jar = work / "short-access.cookies"
     short_jar.write_text("\t".join(fields) + "\n")
     request("short access accepted", "GET", "/api/v1/items/recent", 200, jar=short_jar)
-    # The test runner and service can have different clocks. Wait for the service
-    # to reject the token instead of assuming a fixed wall-clock sleep is enough.
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         response = request("wait for access expiry", "GET", "/api/v1/items/recent", (200, 401), jar=short_jar)
@@ -162,15 +153,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--content", action="store_true", help="Check Content budgets with real Identity authentication")
     parser.add_argument("--account", action="store_true", help="Check email verification and password recovery through Mailpit")
+    parser.add_argument("--delivery", action="store_true", help="Check offline Delivery through the HTTPS stack")
     options = parser.parse_args()
-    content, account = options.content, options.account
+    delivery = options.delivery
+    content, account = options.content or delivery, options.account
+    # Windows can hold a published port briefly after Compose tears down the previous scenario.
+    offset = 0
+    if not delivery:
+        if account:
+            offset = 4
+        elif content:
+            offset = 2
+    https_port, http_port, *broker_ports = loopback_ports(3 if delivery else 2, offset=offset)
     env = dict(os.environ, COMPOSE_PROJECT_NAME=f"relay-rate-runtime-{os.getpid()}",
                MAILPIT_HTTP_PORT="0", CONTENT_HTTP_PORT="0", POSTGRES_BIND_HOST="127.0.0.1", POSTGRES_EXTERNAL_PORT="0",
-               PROXY_BIND_HOST="127.0.0.1", PROXY_HTTPS_PORT=str(free_port()),
-               PROXY_HTTP_PORT=str(free_port()), IDENTITY_PROXY_SUBNET=proxy_subnet())
+               PROXY_BIND_HOST="127.0.0.1", PROXY_HTTPS_PORT=str(https_port),
+               PROXY_HTTP_PORT=str(http_port), IDENTITY_PROXY_SUBNET=proxy_subnet())
     origin = f"https://localhost:{env['PROXY_HTTPS_PORT']}"
     env["IDENTITY_ALLOWED_ORIGIN"] = origin
     env["CONTENT_ALLOWED_ORIGIN"] = origin
+    env["DELIVERY_ALLOWED_ORIGIN"] = origin
+    if delivery:
+        env["KAFKA_EXTERNAL_PORT"] = str(broker_ports[0])
     with tempfile.TemporaryDirectory(prefix="relay-rate-runtime-") as directory:
         work = Path(directory)
         certs = work / "certs"
@@ -210,14 +214,83 @@ def main():
                     "CONTENT_RATE_CAPTURE_USER": "1/1h/1", "CONTENT_RATE_WRITE_USER": "1/1h/1",
                     "CONTENT_RATE_READ_USER": "1/1h/1", "CONTENT_RATE_SEARCH_USER": "1/1h/1"},
                 "volumes": [f"{public}:/run/keys/identity-public.pem:ro"]}
+        if delivery:
+            configuration["services"]["kafka"] = {
+                "environment": {"KAFKA_HEAP_OPTS": "-Xms256m -Xmx512m"},
+                "healthcheck": {"timeout": "15s"},
+            }
+            rpc_cert = work / "content-rpc.crt"
+            rpc_key = work / "content-rpc.key"
+            run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                 "-subj", "/CN=content", "-addext", "subjectAltName=DNS:content",
+                 "-keyout", str(rpc_key), "-out", str(rpc_cert)])
+            rpc_key.chmod(0o444)  # Private temp parent and a read-only container mount.
+            rpc_cert.chmod(0o444)
+            token = secrets.token_hex(32)
+            content_override = configuration["services"]["content"]
+            content_override["environment"].update({
+                "CONTENT_DELIVERY_GRPC_ENABLED": "true",
+                "CONTENT_OUTBOX_ENABLED": "true",
+                "CONTENT_KAFKA_BROKERS": "kafka:${KAFKA_INTERNAL_PORT}",
+                "CONTENT_DELIVERY_GRPC_TOKEN": token,
+                "CONTENT_DELIVERY_GRPC_CERT_FILE": "/run/delivery-tls/server.crt",
+                "CONTENT_DELIVERY_GRPC_KEY_FILE": "/run/delivery-tls/server.key",
+                "CONTENT_DELIVERY_GRPC_ALLOW_INSECURE": "false",
+                "CONTENT_RATE_READ_USER": "10000/1h/10000",
+                "CONTENT_RATE_WRITE_USER": "10000/1h/10000",
+                "CONTENT_RATE_CAPTURE_USER": "10000/1h/10000",
+            })
+            content_override["volumes"].extend([
+                f"{rpc_cert}:/run/delivery-tls/server.crt:ro",
+                f"{rpc_key}:/run/delivery-tls/server.key:ro",
+            ])
+            configuration["services"]["delivery"] = {
+                "environment": {
+                    "DELIVERY_CONTENT_GRPC_TOKEN": token,
+                    "DELIVERY_CURSOR_SIGNING_KEY": secrets.token_hex(32),
+                    "DELIVERY_CONTENT_GRPC_CA_FILE": "/run/delivery-tls/ca.crt",
+                    "DELIVERY_CONTENT_GRPC_SERVER_NAME": "content",
+                    "DELIVERY_CONTENT_GRPC_ALLOW_INSECURE": "false",
+                },
+                "volumes": [f"{public}:/run/keys/identity-public.pem:ro",
+                            f"{rpc_cert}:/run/delivery-tls/ca.crt:ro"],
+            }
         override.write_text(json.dumps(configuration))
         command = ["docker", "compose"]
         for service in ("core", "content", "delivery", "identity", "processing"):
             command.extend(["--env-file", str(ROOT / "deploy/env" / f"{service}.env")])
         command.extend(["-f", str(ROOT / "compose.yml"), "-f", str(override), "--profile", "gateway", "--profile", "mail"])
 
+        if delivery:
+            command.extend(["--profile", "delivery"])
+
         def compose(*args):
             return run([*command, *args], cwd=ROOT, env=env)
+
+        def wait_ready(service):
+            for _ in range(120):
+                probe = subprocess.run([*command, "exec", "-T", "nginx", "curl", "-fsS", "--max-time", "1",
+                                        f"http://{service}:8080/readyz"], cwd=ROOT, env=env,
+                                       capture_output=True, timeout=5)
+                if probe.returncode == 0:
+                    break
+                time.sleep(0.25)
+            else:
+                raise RuntimeError(f"{service} did not become ready")
+
+            if service != "delivery":
+                return
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                probe = subprocess.run(
+                    ["curl", "--noproxy", "*", "--silent", "--insecure", "--max-time", "6",
+                     "--output", "/dev/null", "--write-out", "%{http_code}", origin + "/api/v1/delivery/clients"],
+                    capture_output=True, text=True,
+                )
+                if probe.returncode == 0 and probe.stdout == "401":
+                    return
+                time.sleep(0.25)
+            raise RuntimeError("Delivery did not become reachable through the HTTPS gateway")
 
         delivered_ids = set()
 
@@ -282,6 +355,14 @@ def main():
                 problem = json.loads(response_body.read_text())
                 assert problem["status"] == expected
                 assert problem["code"] == (("RATE_LIMITED" if "/auth/" in path else "TOO_MANY_REQUESTS") if expected == 429 else "SERVICE_UNAVAILABLE")
+            if path.startswith("/api/v1/delivery/") and status >= 400:
+                assert "content-type: application/problem+json" in raw_headers
+                problem = json.loads(response_body.read_text())
+                assert problem["status"] == status and problem["detail"]
+                assert problem["type"].startswith("urn:relay:problem:")
+                request_ids = [line.partition(":")[2].strip() for line in response_headers.read_text().splitlines()
+                               if line.lower().startswith("x-request-id:")]
+                assert request_ids == [problem["request_id"]]
             if expected == 429:
                 assert "retry-after:" in raw_headers
             print(f"{label}: {status}", flush=True)
@@ -293,7 +374,7 @@ def main():
         try:
             compose("up", "-d", "--wait", "postgres", "redis", "mailpit")
             compose("run", "--rm", "db-bootstrap")
-            compose("up", "-d", "--build", "identity", "nginx", *(["content"] if content else []))
+            compose("up", "-d", "--build", "identity", "nginx", *(["content"] if content else []), *(["delivery"] if delivery else []))
             for _ in range(100):
                 probe = subprocess.run([*command, "exec", "-T", "nginx", "curl", "-fsS", "--max-time", "1",
                                         "http://identity-api:8080/readyz"], cwd=ROOT, env=env,
@@ -303,6 +384,11 @@ def main():
                 time.sleep(0.1)
             else:
                 raise RuntimeError("Identity did not become ready")
+            if delivery:
+                wait_ready("content")
+                wait_ready("delivery")
+                check_delivery(request, compose, work, wait_ready, origin)
+                return
             if account:
                 check_account(request, email_token, email_message, work, compose)
                 logs = compose("logs", "--no-color", "identity", "nginx")
