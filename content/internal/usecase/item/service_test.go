@@ -3,11 +3,15 @@ package item
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 	"uuid"
 
+	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
+
 	"github.com/horizoonn/relay/content/internal/domain"
+	"github.com/horizoonn/relay/content/internal/usecase"
 )
 
 var (
@@ -19,7 +23,7 @@ func TestPatchAndNoOp(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore(t)
 	now := store.items[itemID].CreatedAt().Add(time.Hour)
-	service := NewService(store, store)
+	service := NewService(store, store, store)
 	service.now = func() time.Time { return now }
 	keep := true
 	later := domain.ReviewLater
@@ -68,11 +72,11 @@ func TestPatchTitle(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore(t)
 	item := store.items[itemID]
-	if err := item.SetDisplayTitle("Custom", item.CreatedAt()); err != nil {
+	if _, err := item.SetDisplayTitle("Custom", item.CreatedAt()); err != nil {
 		t.Fatal(err)
 	}
 	store.items[itemID] = item
-	service := NewService(store, store)
+	service := NewService(store, store, store)
 	service.now = func() time.Time { return item.CreatedAt().Add(time.Hour) }
 
 	keep := true
@@ -105,7 +109,7 @@ func TestPatchTitle(t *testing.T) {
 func TestPatchInvalidTitle(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore(t)
-	service := NewService(store, store)
+	service := NewService(store, store, store)
 	service.now = func() time.Time { return store.items[itemID].CreatedAt().Add(time.Hour) }
 	keep := true
 	invalidTitle := "   "
@@ -147,7 +151,7 @@ func TestPatchInvalidCommand(t *testing.T) {
 				OwnerID: ownerID,
 				ItemID:  itemID,
 				DisplayTitle: TitlePatch{
-					Value: ptr("title"),
+					Value: new("title"),
 				},
 			},
 			wantErr: ErrInvalidRequest,
@@ -157,7 +161,7 @@ func TestPatchInvalidCommand(t *testing.T) {
 			patch: PatchCommand{
 				OwnerID:      ownerID,
 				ItemID:       itemID,
-				ReviewStatus: reviewStatus("unknown"),
+				ReviewStatus: new(domain.ReviewStatus("unknown")),
 			},
 			wantErr: domain.ErrInvalidReviewStatus,
 		},
@@ -165,7 +169,7 @@ func TestPatchInvalidCommand(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			store := newFakeStore(t)
-			service := NewService(store, store)
+			service := NewService(store, store, store)
 			_, err := service.Patch(context.Background(), tt.patch)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tt.wantErr)
@@ -177,38 +181,48 @@ func TestPatchInvalidCommand(t *testing.T) {
 	}
 }
 
-func ptr(value string) *string { return &value }
-
-func reviewStatus(value domain.ReviewStatus) *domain.ReviewStatus { return &value }
-
 func TestGetDeleteOwnerScope(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore(t)
-	service := NewService(store, store)
+	service := NewService(store, store, store)
 	otherOwner := uuid.New()
 	if _, err := service.Get(context.Background(), otherOwner, itemID); !errors.Is(err, ErrItemNotFound) {
 		t.Fatalf("foreign Get error = %v", err)
 	}
-	if err := service.Delete(context.Background(), otherOwner, itemID); !errors.Is(err, ErrItemNotFound) {
+	if err := service.Delete(context.Background(), DeleteCommand{
+		OwnerID: otherOwner,
+		ItemID:  itemID,
+	}); !errors.Is(err, ErrItemNotFound) {
 		t.Fatalf("foreign Delete error = %v", err)
 	}
 	if _, err := service.Get(context.Background(), ownerID, itemID); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Delete(context.Background(), ownerID, itemID); err != nil {
+	if err := service.Delete(context.Background(), DeleteCommand{
+		OwnerID: ownerID,
+		ItemID:  itemID,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.Get(context.Background(), ownerID, itemID); !errors.Is(err, ErrItemNotFound) {
 		t.Fatalf("deleted Get error = %v", err)
 	}
-	if err := service.Delete(context.Background(), ownerID, itemID); !errors.Is(err, ErrItemNotFound) {
+	if err := service.Delete(context.Background(), DeleteCommand{
+		OwnerID: ownerID,
+		ItemID:  itemID,
+	}); !errors.Is(err, ErrItemNotFound) {
 		t.Fatalf("repeated Delete error = %v", err)
 	}
 }
 
 type fakeStore struct {
-	items   map[uuid.UUID]domain.Item
-	updates int
+	items      map[uuid.UUID]domain.Item
+	updates    int
+	intents    map[uuid.UUID]domain.ProcessingIntent
+	versions   map[uuid.UUID]int64
+	tombstones map[uuid.UUID]usecase.ItemTombstone
+	events     []usecase.OutboxEvent
+	failOutbox bool
 }
 
 func newFakeStore(t *testing.T) *fakeStore {
@@ -222,7 +236,10 @@ func newFakeStore(t *testing.T) *fakeStore {
 		t.Fatal(err)
 	}
 	return &fakeStore{
-		items: map[uuid.UUID]domain.Item{itemID: item},
+		items:      map[uuid.UUID]domain.Item{itemID: item},
+		intents:    make(map[uuid.UUID]domain.ProcessingIntent),
+		versions:   make(map[uuid.UUID]int64),
+		tombstones: make(map[uuid.UUID]usecase.ItemTombstone),
 	}
 }
 
@@ -233,15 +250,22 @@ func (f *fakeStore) WithinTransaction(
 	fn func(context.Context) error,
 ) error {
 	tx := &fakeStore{
-		items: make(map[uuid.UUID]domain.Item),
+		items:      make(map[uuid.UUID]domain.Item),
+		intents:    make(map[uuid.UUID]domain.ProcessingIntent),
+		versions:   make(map[uuid.UUID]int64),
+		tombstones: make(map[uuid.UUID]usecase.ItemTombstone),
+		events:     append([]usecase.OutboxEvent(nil), f.events...),
+		failOutbox: f.failOutbox,
 	}
-	for id, item := range f.items {
-		tx.items[id] = item
-	}
+	maps.Copy(tx.items, f.items)
+	maps.Copy(tx.intents, f.intents)
+	maps.Copy(tx.versions, f.versions)
+	maps.Copy(tx.tombstones, f.tombstones)
 	if err := fn(context.WithValue(ctx, fakeTxKey{}, tx)); err != nil {
 		return err
 	}
 	f.items = tx.items
+	f.intents, f.versions, f.tombstones, f.events = tx.intents, tx.versions, tx.tombstones, tx.events
 	f.updates += tx.updates
 	return nil
 }
@@ -269,10 +293,9 @@ func (f *fakeStore) GetForUpdate(
 	return f.Get(ctx, ownerID, itemID)
 }
 
-func (f *fakeStore) Patch(
+func (f *fakeStore) Update(
 	ctx context.Context,
 	item domain.Item,
-	_ PatchFields,
 ) error {
 	if tx, ok := ctx.Value(fakeTxKey{}).(*fakeStore); ok {
 		f = tx
@@ -286,14 +309,125 @@ func (f *fakeStore) Patch(
 }
 
 func (f *fakeStore) Delete(
-	_ context.Context,
+	ctx context.Context,
 	ownerID,
 	itemID uuid.UUID,
 ) error {
+	if tx, ok := ctx.Value(fakeTxKey{}).(*fakeStore); ok {
+		f = tx
+	}
 	item, found := f.items[itemID]
 	if !found || item.OwnerID() != ownerID {
 		return ErrItemNotFound
 	}
 	delete(f.items, itemID)
+	delete(f.intents, itemID)
 	return nil
+}
+
+func (f *fakeStore) transaction(ctx context.Context) *fakeStore {
+	if tx, ok := ctx.Value(fakeTxKey{}).(*fakeStore); ok {
+		return tx
+	}
+	return f
+}
+
+func (f *fakeStore) GetProcessingIntentForUpdate(
+	ctx context.Context,
+	id uuid.UUID,
+) (domain.ProcessingIntent, error) {
+	intent, ok := f.transaction(ctx).intents[id]
+	if !ok {
+		return domain.ProcessingIntent{}, usecase.ErrProcessingIntentNotFound
+	}
+	return intent, nil
+}
+
+func (f *fakeStore) NextItemEventVersion(ctx context.Context, owner, id uuid.UUID) (int64, error) {
+	tx := f.transaction(ctx)
+	if tx.items[id].OwnerID() != owner {
+		return 0, ErrItemNotFound
+	}
+	tx.versions[id]++
+	return tx.versions[id], nil
+}
+
+func (f *fakeStore) CreateItemTombstone(ctx context.Context, value usecase.ItemTombstone) error {
+	f.transaction(ctx).tombstones[value.ItemID] = value
+	return nil
+}
+
+func (f *fakeStore) AppendOutbox(ctx context.Context, event usecase.OutboxEvent) error {
+	tx := f.transaction(ctx)
+	if tx.failOutbox {
+		return errors.New("injected deletion outbox failure")
+	}
+	tx.events = append(tx.events, event)
+	return nil
+}
+
+func TestDeleteProcessingBoundaryAndRollback(t *testing.T) {
+	t.Parallel()
+	for _, withIntent := range []bool{false, true} {
+		store := newFakeStore(t)
+		now := store.items[itemID].CreatedAt().Add(time.Hour)
+		if withIntent {
+			intent, err := domain.NewProcessingIntent(itemID, uuid.New(), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.intents[itemID] = intent
+			store.versions[itemID] = 1
+		}
+		service := NewService(store, store, store)
+		service.now = func() time.Time { return now }
+		command := DeleteCommand{
+			OwnerID:       ownerID,
+			ItemID:        itemID,
+			CorrelationID: "delete-request",
+		}
+		store.failOutbox = true
+		if err := service.Delete(t.Context(), command); err == nil {
+			t.Fatal("failed outbox accepted deletion")
+		}
+		if len(store.items) != 1 || len(store.tombstones) != 0 || len(store.events) != 0 {
+			t.Fatal("deletion partially committed")
+		}
+		store.failOutbox = false
+		if err := service.Delete(t.Context(), command); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.items) != 0 || len(store.intents) != 0 || len(store.events) != 1 {
+			t.Fatal("deletion did not clean intent or preserve event")
+		}
+		event, err := events.DecodeItemDeleted(store.events[0].Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := int64(1)
+		if withIntent {
+			expected = 2
+		}
+		if event.DeletedGeneration != expected ||
+			event.ItemVersion != expected ||
+			event.CorrelationID != command.CorrelationID ||
+			store.tombstones[itemID].DeletedGeneration != expected {
+			t.Fatal("wrong deletion boundary", event)
+		}
+		if err := service.Delete(t.Context(), command); !errors.Is(err, ErrItemNotFound) || len(store.events) != 1 {
+			t.Fatal("repeat deletion created an event", err)
+		}
+	}
+}
+
+func (f *fakeStore) GetDetail(
+	ctx context.Context,
+	ownerID, itemID uuid.UUID,
+) (usecase.ItemDetail, error) {
+	tx := f.transaction(ctx)
+	item, found := tx.items[itemID]
+	if !found || item.OwnerID() != ownerID {
+		return usecase.ItemDetail{}, ErrItemNotFound
+	}
+	return usecase.ItemDetail{Item: item}, nil
 }

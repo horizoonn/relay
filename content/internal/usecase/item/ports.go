@@ -5,40 +5,22 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/content/internal/domain"
+	"github.com/horizoonn/relay/content/internal/usecase"
 )
 
 type Repository interface {
-	Get(
-		ctx context.Context,
-		ownerID, itemID uuid.UUID,
-	) (domain.Item, error)
-
-	GetForUpdate(
-		ctx context.Context,
-		ownerID, itemID uuid.UUID,
-	) (domain.Item, error)
-
-	Patch(
-		ctx context.Context,
-		item domain.Item,
-		fields PatchFields,
-	) error
-
-	Delete(
-		ctx context.Context,
-		ownerID, itemID uuid.UUID,
-	) error
+	GetDetail(ctx context.Context, ownerID, itemID uuid.UUID) (usecase.ItemDetail, error)
+	GetForUpdate(ctx context.Context, ownerID, itemID uuid.UUID) (domain.Item, error)
+	Update(ctx context.Context, item domain.Item) error
+	Delete(ctx context.Context, ownerID, itemID uuid.UUID) error
 }
 
-type PatchFields struct {
-	Keep         bool
-	ReviewStatus bool
-	DisplayTitle bool
-}
-
-type Transactor interface {
-	WithinTransaction(
+type ProcessingRepository interface {
+	GetProcessingIntentForUpdate(
 		ctx context.Context,
-		fn func(context.Context) error,
-	) error
+		itemID uuid.UUID,
+	) (domain.ProcessingIntent, error)
+	NextItemEventVersion(ctx context.Context, ownerID, itemID uuid.UUID) (int64, error)
+	CreateItemTombstone(ctx context.Context, tombstone usecase.ItemTombstone) error
+	AppendOutbox(ctx context.Context, event usecase.OutboxEvent) error
 }

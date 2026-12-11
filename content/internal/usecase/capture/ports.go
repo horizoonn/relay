@@ -6,14 +6,8 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/content/internal/domain"
+	"github.com/horizoonn/relay/content/internal/usecase"
 )
-
-type Transactor interface {
-	WithinTransaction(
-		ctx context.Context,
-		fn func(context.Context) error,
-	) error
-}
 
 type ItemRepository interface {
 	FindByNormalizedURL(
@@ -72,4 +66,10 @@ type CompleteParams struct {
 	Key     string
 	ItemID  uuid.UUID
 	Outcome Outcome
+}
+
+type ProcessingRepository interface {
+	CreateProcessingIntent(ctx context.Context, intent domain.ProcessingIntent) error
+	NextItemEventVersion(ctx context.Context, ownerID, itemID uuid.UUID) (int64, error)
+	AppendOutbox(ctx context.Context, event usecase.OutboxEvent) error
 }
