@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -25,13 +26,9 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
-	"github.com/horizoonn/relay/identity/internal/mailcipher"
 	"github.com/horizoonn/relay/identity/internal/password"
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
-	tokenrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/accounttoken"
-	emailrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/emailjob"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	"github.com/horizoonn/relay/identity/internal/secret"
 	identityhttp "github.com/horizoonn/relay/identity/internal/transport/http/identityv1"
 	"github.com/horizoonn/relay/identity/internal/usecase/account"
@@ -129,43 +126,33 @@ func newFixtureWithRules(
 		identitylimit.EmailAccount,
 		identitylimit.ActionIP,
 	} {
-		// Keep unrelated budgets permissive even when Redis wall time moves backwards.
 		rules[scope] = ratelimit.Rule{
 			Rate:   10000,
 			Period: time.Hour,
 			Burst:  10000,
 		}
 	}
-	for scope, rule := range overrides {
-		rules[scope] = rule
-	}
+	maps.Copy(rules, overrides)
 	limiter, err := identitylimit.NewLimiter(redisConn, []byte(uuid.NewV7().String()), time.Second, rules, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
 	}
 	tx := postgres.NewTxManager(pool)
-	jobs := emailrepo.NewRepository(tx.Executor, 5*time.Second)
-	cipher, err := mailcipher.New([]byte("component-only-mail-cipher-key-32-bytes"))
+	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
+	cipher, err := email.NewCipher([]byte("component-only-mail-cipher-key-32-bytes"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	requests, err := email.NewRequests(jobs, cipher, limiter)
+	requests, err := email.NewRequests(repo, cipher, limiter)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens := tokenrepo.NewRepository(tx.Executor, 5*time.Second)
 	passwords := testPasswordHasher(t)
-	service, err := auth.NewService(t.Context(), userrepo.NewRepository(tx.Executor, 5*time.Second),
-		sessionrepo.NewRepository(tx.Executor, 5*time.Second), tx, signer, passwords, limiter, requests)
+	service, err := auth.NewService(t.Context(), repo, tx, signer, passwords, limiter, requests)
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := sessioncase.NewService(
-		userrepo.NewRepository(tx.Executor, 5*time.Second),
-		sessionrepo.NewRepository(tx.Executor, 5*time.Second),
-		tx,
-		signer,
-	)
+	current, err := sessioncase.NewService(repo, repo, tx, signer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,14 +160,7 @@ func newFixtureWithRules(
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts, err := account.NewService(
-		userrepo.NewRepository(tx.Executor, 5*time.Second),
-		tokens,
-		sessionrepo.NewRepository(tx.Executor, 5*time.Second),
-		tx,
-		passwords,
-		requests,
-	)
+	accounts, err := account.NewService(repo, tx, passwords, requests)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,15 +177,7 @@ func newFixtureWithRules(
 	server.Config.Handler = router
 	server.StartTLS()
 	mail := &captureMail{}
-	delivery, err := email.NewDelivery(
-		jobs,
-		userrepo.NewRepository(tx.Executor, 5*time.Second),
-		tokens,
-		tx,
-		cipher,
-		mail,
-		server.URL,
-	)
+	delivery, err := email.NewDelivery(repo, repo, repo, tx, cipher, mail, server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

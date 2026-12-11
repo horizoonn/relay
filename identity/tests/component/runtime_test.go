@@ -28,8 +28,7 @@ import (
 	"github.com/horizoonn/relay/identity/internal/app"
 	"github.com/horizoonn/relay/identity/internal/config"
 	"github.com/horizoonn/relay/identity/internal/domain"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 )
 
 func TestRuntimeAuthenticationCleanupAndShutdown(t *testing.T) {
@@ -288,14 +287,13 @@ func seedExpiredRuntimeSession(t *testing.T, dsn string) (*pgxpool.Pool, uuid.UU
 	}
 	t.Cleanup(pool.Close)
 	tx := postgres.NewTxManager(pool)
-	users := userrepo.NewRepository(tx.Executor, time.Second)
-	sessions := sessionrepo.NewRepository(tx.Executor, time.Second)
+	repo := identitypg.NewRepository(tx.Executor, time.Second)
 	created := time.Now().UTC().Add(-4 * time.Hour)
 	user, err := domain.NewUser(uuid.NewV7().String()+"@example.com", created)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = users.Create(t.Context(), user, "unused-by-cleanup"); err != nil {
+	if err = repo.CreateUser(t.Context(), user, "unused-by-cleanup"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -309,7 +307,7 @@ func seedExpiredRuntimeSession(t *testing.T, dsn string) (*pgxpool.Pool, uuid.UU
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sessions.Create(t.Context(), session, sha256.Sum256([]byte(session.ID.String()))); err != nil {
+	if err := repo.CreateSession(t.Context(), session, sha256.Sum256([]byte(session.ID.String()))); err != nil {
 		t.Fatal(err)
 	}
 	return pool, session.ID

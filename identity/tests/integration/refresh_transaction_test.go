@@ -13,8 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	"github.com/horizoonn/relay/identity/internal/secret"
 	sessioncase "github.com/horizoonn/relay/identity/internal/usecase/session"
 )
@@ -22,12 +21,17 @@ import (
 func TestRefreshTransactionFailure(t *testing.T) {
 	f, ctx := lifecycle(t)
 	tx := postgres.NewTxManager(f.pool)
+	repo := identitypg.NewRepository(tx.Executor, time.Second)
 	rejected := errors.New("transaction rejected after callback")
-	service, err := sessioncase.NewService(userrepo.NewRepository(tx.Executor, time.Second),
-		sessionrepo.NewRepository(tx.Executor, time.Second), abortAfterCallback{
+	service, err := sessioncase.NewService(
+		repo,
+		repo,
+		abortAfterCallback{
 			TxManager: tx,
 			err:       rejected,
-		}, f.issuer)
+		},
+		f.issuer,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,41 +43,57 @@ func TestRefreshTransactionFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential, err := f.sessions.GetRefreshCredential(ctx, hash)
+	credential, err := f.repo.GetRefreshCredential(ctx, hash)
 	if err != nil || credential.UsedAt != nil {
 		t.Fatal("aborted rotation consumed its credential")
 	}
-	current, err := f.sessions.Get(ctx, f.current.UserID, f.current.ID)
+	current, err := f.repo.GetSession(ctx, f.current.UserID, f.current.ID)
 	if err != nil || !current.LastSeenAt.Equal(f.current.LastSeenAt) {
 		t.Fatal("aborted rotation changed activity")
 	}
 }
 
 type observingUserRepository struct {
-	*userrepo.Repository
+	*identitypg.Repository
 	executor   postgres.ExecutorFunc
 	backendPID chan uint32
 }
 
-func (r observingUserRepository) GetForUpdate(ctx context.Context, id uuid.UUID) (domain.User, error) {
+func (r observingUserRepository) GetUserForUpdate(
+	ctx context.Context,
+	id uuid.UUID,
+) (domain.User, error) {
 	tx, ok := r.executor(ctx).(pgx.Tx)
 	if !ok {
 		return domain.User{}, errors.New("account lock must use the refresh transaction")
 	}
 	r.backendPID <- tx.Conn().PgConn().PID()
-	return r.Repository.GetForUpdate(ctx, id)
+	return r.Repository.GetUserForUpdate(ctx, id)
+}
+
+func (r observingUserRepository) GetUserWithPasswordForUpdate(
+	ctx context.Context,
+	id uuid.UUID,
+) (domain.User, string, error) {
+	tx, ok := r.executor(ctx).(pgx.Tx)
+	if !ok {
+		return domain.User{}, "", errors.New("account lock must use the login transaction")
+	}
+	r.backendPID <- tx.Conn().PgConn().PID()
+	return r.Repository.GetUserWithPasswordForUpdate(ctx, id)
 }
 
 func TestRefreshRechecksAccountAfterWaitingForLock(t *testing.T) {
 	f, ctx := lifecycle(t)
 	tx := postgres.NewTxManager(f.pool)
 	backendPID := make(chan uint32, 1)
+	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
 	users := observingUserRepository{
-		Repository: userrepo.NewRepository(tx.Executor, 5*time.Second),
+		Repository: repo,
 		executor:   tx.Executor,
 		backendPID: backendPID,
 	}
-	service, err := sessioncase.NewService(users, sessionrepo.NewRepository(tx.Executor, 5*time.Second), tx, f.issuer)
+	service, err := sessioncase.NewService(users, repo, tx, f.issuer)
 	if err != nil {
 		t.Fatal(err)
 	}

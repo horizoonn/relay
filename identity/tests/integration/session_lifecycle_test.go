@@ -15,8 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	"github.com/horizoonn/relay/identity/internal/secret"
 	sessioncase "github.com/horizoonn/relay/identity/internal/usecase/session"
 )
@@ -24,7 +23,7 @@ import (
 type lifecycleFixture struct {
 	pool       *pgxpool.Pool
 	service    *sessioncase.Service
-	sessions   *sessionrepo.Repository
+	repo       *identitypg.Repository
 	verifier   *accessjwt.Verifier
 	issuer     *accessjwt.Issuer
 	current    domain.Session
@@ -36,8 +35,7 @@ func lifecycle(t *testing.T) (lifecycleFixture, context.Context) {
 	t.Helper()
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
-	users := userrepo.NewRepository(tx.Executor, 5*time.Second)
-	sessions := sessionrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +48,7 @@ func lifecycle(t *testing.T) (lifecycleFixture, context.Context) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := sessioncase.NewService(users, sessions, tx, issuer)
+	service, err := sessioncase.NewService(repo, repo, tx, issuer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,23 +58,15 @@ func lifecycle(t *testing.T) (lifecycleFixture, context.Context) {
 		t.Fatal(err)
 	}
 	cleanupUser(t, pool, user.ID)
-	if createErr := users.Create(ctx, user, "unused-by-refresh"); createErr != nil {
+	if createErr := repo.CreateUser(ctx, user, "unused-by-refresh"); createErr != nil {
 		t.Fatal(createErr)
 	}
 	verifyTestUser(t, pool, user.ID)
-	csrf, err := secret.Generate()
+	csrf, csrfHash, err := secret.NewPair()
 	if err != nil {
 		t.Fatal(err)
 	}
-	csrfHash, err := secret.Digest(csrf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	refresh, err := secret.Generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	refreshHash, err := secret.Digest(refresh)
+	refresh, refreshHash, err := secret.NewPair()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,13 +74,13 @@ func lifecycle(t *testing.T) (lifecycleFixture, context.Context) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sessions.Create(ctx, current, refreshHash); err != nil {
+	if err := repo.CreateSession(ctx, current, refreshHash); err != nil {
 		t.Fatal(err)
 	}
 	return lifecycleFixture{
 		pool:       pool,
 		service:    service,
-		sessions:   sessions,
+		repo:       repo,
 		verifier:   verifier,
 		issuer:     issuer,
 		current:    current,
@@ -114,16 +104,16 @@ func TestRefreshRotationAndReplay(t *testing.T) {
 		t.Fatal("invalid refreshed access")
 	}
 	oldHash, _ := secret.Digest(f.rawRefresh)
-	old, err := f.sessions.GetRefreshCredential(ctx, oldHash)
+	old, err := f.repo.GetRefreshCredential(ctx, oldHash)
 	if err != nil || old.UsedAt == nil {
 		t.Fatal("old refresh not consumed")
 	}
 	newHash, _ := secret.Digest(result.RefreshToken)
-	next, err := f.sessions.GetRefreshCredential(ctx, newHash)
+	next, err := f.repo.GetRefreshCredential(ctx, newHash)
 	if err != nil || next.Generation != 1 || next.UsedAt != nil || !next.ExpiresAt.Equal(old.ExpiresAt) {
 		t.Fatal("incorrect next generation")
 	}
-	current, err := f.sessions.Get(ctx, f.current.UserID, f.current.ID)
+	current, err := f.repo.GetSession(ctx, f.current.UserID, f.current.ID)
 	if err != nil || !current.LastSeenAt.After(f.current.LastSeenAt) {
 		t.Fatal("refresh did not update activity")
 	}
@@ -144,7 +134,7 @@ func TestRefreshRotationAndReplay(t *testing.T) {
 	) {
 		t.Fatalf("late replay: %v", replayErr)
 	}
-	current, err = f.sessions.Get(ctx, f.current.UserID, f.current.ID)
+	current, err = f.repo.GetSession(ctx, f.current.UserID, f.current.ID)
 	if err != nil || current.RevokedAt == nil {
 		t.Fatal("late replay revocation was rolled back")
 	}
@@ -262,16 +252,22 @@ func TestRefreshRejectsInvalidState(t *testing.T) {
 
 type failingRefreshIssuer struct{}
 
-func (failingRefreshIssuer) Issue(uuid.UUID, uuid.UUID, [32]byte, time.Time) (accessjwt.Token, error) {
+func (failingRefreshIssuer) Issue(
+	uuid.UUID,
+	uuid.UUID,
+	[32]byte,
+	time.Time,
+) (accessjwt.Token, error) {
 	return accessjwt.Token{}, errors.New("signer unavailable")
 }
 
 func TestRefreshRollbackAndAbsoluteExpiry(t *testing.T) {
 	f, ctx := lifecycle(t)
 	tx := postgres.NewTxManager(f.pool)
+	repo := identitypg.NewRepository(tx.Executor, time.Second)
 	failed, err := sessioncase.NewService(
-		userrepo.NewRepository(tx.Executor, time.Second),
-		sessionrepo.NewRepository(tx.Executor, time.Second),
+		repo,
+		repo,
 		tx,
 		failingRefreshIssuer{},
 	)
@@ -319,7 +315,13 @@ func TestLogoutAndRefreshRace(t *testing.T) {
 		name         string
 		refreshFirst bool
 	}{
-		{"refresh commits before logout", true}, {"logout commits before refresh", false},
+		{
+			name:         "refresh commits before logout",
+			refreshFirst: true,
+		}, {
+			name:         "logout commits before refresh",
+			refreshFirst: false,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f, ctx := lifecycle(t)
@@ -351,7 +353,7 @@ func TestLogoutAndRefreshRace(t *testing.T) {
 			} else if !errors.Is(refreshErr, sessioncase.ErrUnauthenticated) {
 				t.Fatalf("refresh after logout: %v", refreshErr)
 			}
-			current, err := f.sessions.Get(ctx, f.current.UserID, f.current.ID)
+			current, err := f.repo.GetSession(ctx, f.current.UserID, f.current.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -383,7 +385,7 @@ func TestLogoutCSRFAndUnknownCredential(t *testing.T) {
 	if err := f.service.Logout(ctx, "", ""); err != nil {
 		t.Fatal("empty logout failed")
 	}
-	current, err := f.sessions.Get(ctx, f.current.UserID, f.current.ID)
+	current, err := f.repo.GetSession(ctx, f.current.UserID, f.current.ID)
 	if err != nil || current.RevokedAt != nil {
 		t.Fatal("unknown credential revoked another session")
 	}

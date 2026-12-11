@@ -15,23 +15,20 @@ import (
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
-	"github.com/horizoonn/relay/identity/internal/mailcipher"
-	emailrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/emailjob"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	"github.com/horizoonn/relay/identity/internal/usecase/auth"
 	"github.com/horizoonn/relay/identity/internal/usecase/email"
 )
 
 type failedEmailQueue struct {
-	*emailrepo.Repository
+	*identitypg.Repository
 	id  uuid.UUID
 	err error
 }
 
-func (q *failedEmailQueue) Create(ctx context.Context, job email.MailJob) error {
+func (q *failedEmailQueue) CreateEmailJob(ctx context.Context, job email.MailJob) error {
 	q.id = job.ID
-	if err := q.Repository.Create(ctx, job); err != nil {
+	if err := q.Repository.CreateEmailJob(ctx, job); err != nil {
 		return err
 	}
 	return q.err
@@ -49,11 +46,12 @@ func TestRegistrationEmailRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := errors.New("email queue transaction failed")
+	repo := identitypg.NewRepository(tx.Executor, time.Second)
 	queue := &failedEmailQueue{
-		Repository: emailrepo.NewRepository(tx.Executor, time.Second),
+		Repository: repo,
 		err:        failure,
 	}
-	cipher, err := mailcipher.New([]byte(uuid.NewV7().String()))
+	cipher, err := email.NewCipher([]byte(uuid.NewV7().String()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +61,7 @@ func TestRegistrationEmailRollback(t *testing.T) {
 	}
 	service, err := auth.NewService(
 		t.Context(),
-		userrepo.NewRepository(tx.Executor, time.Second),
-		sessionrepo.NewRepository(tx.Executor, time.Second),
+		repo,
 		tx,
 		issuer,
 		testPasswordHasher(t),
@@ -98,7 +95,7 @@ func TestRegistrationEmailRollback(t *testing.T) {
 func TestEmailQueueClaimsAndLeaseOwnership(t *testing.T) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
-	queue := emailrepo.NewRepository(tx.Executor, 5*time.Second)
+	queue := identitypg.NewRepository(tx.Executor, 5*time.Second)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	const count = 8
 	ids := make(map[uuid.UUID]bool, count)
@@ -110,7 +107,7 @@ func TestEmailQueueClaimsAndLeaseOwnership(t *testing.T) {
 			ExpiresAt:        now.Add(time.Hour),
 		}
 		ids[job.ID] = false
-		if err := queue.Create(ctx, job); err != nil {
+		if err := queue.CreateEmailJob(ctx, job); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -125,7 +122,7 @@ func TestEmailQueueClaimsAndLeaseOwnership(t *testing.T) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for range count {
-		wg.Go(func() { <-start; job, err := queue.Claim(ctx, now); results <- job; failures <- err })
+		wg.Go(func() { <-start; job, err := queue.ClaimEmailJob(ctx, now); results <- job; failures <- err })
 	}
 	close(start)
 	wg.Wait()
@@ -145,18 +142,18 @@ func TestEmailQueueClaimsAndLeaseOwnership(t *testing.T) {
 		ids[job.ID] = true
 		first = job
 	}
-	if _, err := queue.Claim(ctx, now); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := queue.ClaimEmailJob(ctx, now); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal("leased email was claimed again")
 	}
 
 	if _, err := pool.Exec(ctx, `UPDATE identity.email_jobs SET lease_until=$2 WHERE id=$1`, first.ID, now); err != nil {
 		t.Fatal(err)
 	}
-	replacement, err := queue.Claim(ctx, now)
+	replacement, err := queue.ClaimEmailJob(ctx, now)
 	if err != nil || replacement.ID != first.ID || replacement.LeaseToken == first.LeaseToken {
 		t.Fatal("lease was not replaced")
 	}
-	if err := queue.Delete(ctx, first); err != nil {
+	if err := queue.DeleteEmailJob(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	var remaining bool
@@ -169,7 +166,7 @@ func TestEmailQueueClaimsAndLeaseOwnership(t *testing.T) {
 		!remaining {
 		t.Fatal("stale worker deleted replacement lease")
 	}
-	if err := queue.Delete(ctx, replacement); err != nil {
+	if err := queue.DeleteEmailJob(ctx, replacement); err != nil {
 		t.Fatal(err)
 	}
 }

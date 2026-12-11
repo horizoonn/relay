@@ -13,7 +13,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/ratelimit"
-	identityapi "github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
 
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
 )

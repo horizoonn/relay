@@ -101,8 +101,7 @@ func TestConcurrentRateLimitAcrossClients(t *testing.T) {
 				allowed.Add(1)
 				return
 			}
-			var exceeded *ratelimit.ExceededError
-			if !errors.As(err, &exceeded) {
+			if _, ok := errors.AsType[*ratelimit.ExceededError](err); !ok {
 				t.Errorf("unexpected error: %v", err)
 			}
 		})
@@ -190,8 +189,7 @@ func TestRateLimitExpirationAndScriptReload(t *testing.T) {
 		if err == nil {
 			break
 		}
-		var exceeded *ratelimit.ExceededError
-		if !errors.As(err, &exceeded) {
+		if _, ok := errors.AsType[*ratelimit.ExceededError](err); !ok {
 			t.Fatal(err)
 		}
 		select {
@@ -285,8 +283,7 @@ func TestRedisFailurePolicies(t *testing.T) {
 	denied := false
 	for range 200 {
 		err := limiter.Allow(t.Context(), identitylimit.LogoutIP, "another IP")
-		var exceeded *ratelimit.ExceededError
-		if errors.As(err, &exceeded) {
+		if _, ok := errors.AsType[*ratelimit.ExceededError](err); ok {
 			denied = true
 		}
 	}

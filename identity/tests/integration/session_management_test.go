@@ -16,16 +16,15 @@ import (
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	"github.com/horizoonn/relay/identity/internal/usecase/auth"
 	sessioncase "github.com/horizoonn/relay/identity/internal/usecase/session"
 )
 
 func addSession(
 	t *testing.T,
-	f lifecycleFixture,
 	ctx context.Context,
+	f lifecycleFixture,
 	created, expires time.Time,
 ) domain.Session {
 	t.Helper()
@@ -33,7 +32,7 @@ func addSession(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.sessions.Create(ctx, value, digest(t)); err != nil {
+	if err := f.repo.CreateSession(ctx, value, digest(t)); err != nil {
 		t.Fatal(err)
 	}
 	return value
@@ -45,21 +44,21 @@ func TestListSessionsPagination(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	created := now.Add(-10 * time.Second)
-	first := addSession(t, f, ctx, created, now.Add(time.Hour))
-	second := addSession(t, f, ctx, created, now.Add(time.Hour))
-	revoked := addSession(t, f, ctx, now.Add(-2*time.Second), now.Add(time.Hour))
-	if err := f.sessions.Revoke(ctx, f.current.UserID, revoked.ID, now); err != nil {
+	first := addSession(t, ctx, f, created, now.Add(time.Hour))
+	second := addSession(t, ctx, f, created, now.Add(time.Hour))
+	revoked := addSession(t, ctx, f, now.Add(-2*time.Second), now.Add(time.Hour))
+	if err := f.repo.RevokeSession(ctx, f.current.UserID, revoked.ID, now); err != nil {
 		t.Fatal(err)
 	}
-	addSession(t, f, ctx, now.Add(-2*time.Hour), now)
-	addSession(t, f, ctx, now.Add(time.Minute), now.Add(time.Hour))
+	addSession(t, ctx, f, now.Add(-2*time.Hour), now)
+	addSession(t, ctx, f, now.Add(time.Minute), now.Add(time.Hour))
 	if first.ID.String() < second.ID.String() {
 		first, second = second, first
 	}
 	expected := []uuid.UUID{first.ID, second.ID, f.current.ID}
 	var after *sessioncase.Anchor
 	for i, want := range expected {
-		page, err := f.sessions.ListActive(ctx, f.current.UserID, now, sessioncase.ListParams{
+		page, err := f.repo.ListActiveSessions(ctx, f.current.UserID, now, sessioncase.ListParams{
 			Limit: 1,
 			After: after,
 		})
@@ -78,7 +77,7 @@ func TestListSessionsPagination(t *testing.T) {
 		}
 		after = page.Next
 	}
-	current, err := f.sessions.Get(ctx, f.current.UserID, f.current.ID)
+	current, err := f.repo.GetSession(ctx, f.current.UserID, f.current.ID)
 	if err != nil || !current.LastSeenAt.Equal(f.current.LastSeenAt) {
 		t.Fatal("listing changed activity")
 	}
@@ -98,7 +97,7 @@ func TestRevokeSessionsOwnerScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, ctx := lifecycle(t)
 			foreign, _ := lifecycle(t)
-			target := addSession(t, f, ctx, f.current.CreatedAt, f.current.ExpiresAt)
+			target := addSession(t, ctx, f, f.current.CreatedAt, f.current.ExpiresAt)
 			if err := f.service.Revoke(
 				ctx,
 				f.current.UserID,
@@ -144,7 +143,7 @@ func TestRevokeSessionsOwnerScope(t *testing.T) {
 					revoked: false,
 				},
 			} {
-				stored, err := f.sessions.Get(ctx, expected.session.UserID, expected.session.ID)
+				stored, err := f.repo.GetSession(ctx, expected.session.UserID, expected.session.ID)
 				if err != nil || (stored.RevokedAt != nil) != expected.revoked {
 					t.Fatalf("incorrect revocation: %v", err)
 				}
@@ -178,14 +177,14 @@ func TestRevokeSessionsOwnerScope(t *testing.T) {
 					t.Fatalf("revoked caller managed sessions: %v", err)
 				}
 			} else {
-				stored, err := f.sessions.Get(ctx, f.current.UserID, target.ID)
+				stored, err := f.repo.GetSession(ctx, f.current.UserID, target.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if err = f.service.Revoke(ctx, f.current.UserID, f.current.ID, target.ID, f.rawCSRF); err != nil {
 					t.Fatal(err)
 				}
-				again, err := f.sessions.Get(ctx, f.current.UserID, target.ID)
+				again, err := f.repo.GetSession(ctx, f.current.UserID, target.ID)
 				if err != nil || !again.RevokedAt.Equal(*stored.RevokedAt) {
 					t.Fatal("repeat changed revocation time")
 				}
@@ -208,12 +207,17 @@ func TestSessionManagementRollback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, ctx := lifecycle(t)
 			tx := postgres.NewTxManager(f.pool)
+			repo := identitypg.NewRepository(tx.Executor, time.Second)
 			rejected := errors.New("transaction rejected after callback")
-			service, err := sessioncase.NewService(userrepo.NewRepository(tx.Executor, time.Second),
-				sessionrepo.NewRepository(tx.Executor, time.Second), abortAfterCallback{
+			service, err := sessioncase.NewService(
+				repo,
+				repo,
+				abortAfterCallback{
 					TxManager: tx,
 					err:       rejected,
-				}, f.issuer)
+				},
+				f.issuer,
+			)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -225,7 +229,7 @@ func TestSessionManagementRollback(t *testing.T) {
 			if !errors.Is(err, rejected) {
 				t.Fatal(err)
 			}
-			stored, err := f.sessions.Get(ctx, f.current.UserID, f.current.ID)
+			stored, err := f.repo.GetSession(ctx, f.current.UserID, f.current.ID)
 			if err != nil || stored.RevokedAt != nil {
 				t.Fatal("aborted management committed revocation")
 			}
@@ -238,10 +242,26 @@ func TestRevokeAndRefreshRaceCannotRestoreSession(t *testing.T) {
 		name              string
 		all, refreshFirst bool
 	}{
-		{"refresh before current revocation", false, true},
-		{"current revocation before refresh", false, false},
-		{"refresh before revoke all", true, true},
-		{"revoke all before refresh", true, false},
+		{
+			name:         "refresh before current revocation",
+			all:          false,
+			refreshFirst: true,
+		},
+		{
+			name:         "current revocation before refresh",
+			all:          false,
+			refreshFirst: false,
+		},
+		{
+			name:         "refresh before revoke all",
+			all:          true,
+			refreshFirst: true,
+		},
+		{
+			name:         "revoke all before refresh",
+			all:          true,
+			refreshFirst: false,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f, ctx := lifecycle(t)
@@ -279,7 +299,7 @@ func TestRevokeAndRefreshRaceCannotRestoreSession(t *testing.T) {
 			} else if !errors.Is(refreshErr, sessioncase.ErrUnauthenticated) {
 				t.Fatalf("refresh after revocation: %v", refreshErr)
 			}
-			stored, err := f.sessions.Get(ctx, f.current.UserID, f.current.ID)
+			stored, err := f.repo.GetSession(ctx, f.current.UserID, f.current.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -324,12 +344,13 @@ func TestManagementCallerRace(t *testing.T) {
 	f, ctx := lifecycle(t)
 	tx := postgres.NewTxManager(f.pool)
 	pids := make(chan uint32, 1)
+	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
 	users := observingUserRepository{
-		Repository: userrepo.NewRepository(tx.Executor, 5*time.Second),
+		Repository: repo,
 		executor:   tx.Executor,
 		backendPID: pids,
 	}
-	service, err := sessioncase.NewService(users, sessionrepo.NewRepository(tx.Executor, 5*time.Second), tx, f.issuer)
+	service, err := sessioncase.NewService(users, repo, tx, f.issuer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +389,10 @@ type heldTransaction struct {
 	release    <-chan struct{}
 }
 
-func (tx heldTransaction) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
+func (tx heldTransaction) WithinTransaction(
+	ctx context.Context,
+	fn func(context.Context) error,
+) error {
 	return tx.TxManager.WithinTransaction(ctx, func(ctx context.Context) error {
 		if err := fn(ctx); err != nil {
 			return err
@@ -414,15 +438,14 @@ func TestRevokeAllSerializesWithLogin(t *testing.T) {
 				t.Fatal(err)
 			}
 			tx := postgres.NewTxManager(f.pool)
-			users := userrepo.NewRepository(tx.Executor, 5*time.Second)
-			user, err := users.Get(ctx, f.current.UserID)
+			repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
+			user, err := repo.GetUserByID(ctx, f.current.UserID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			sessions := sessionrepo.NewRepository(tx.Executor, 5*time.Second)
 			pids := make(chan uint32, 1)
 			observer := observingUserRepository{
-				Repository: users,
+				Repository: repo,
 				executor:   tx.Executor,
 				backendPID: pids,
 			}
@@ -436,8 +459,8 @@ func TestRevokeAllSerializesWithLogin(t *testing.T) {
 				backendPID: heldPIDs,
 				release:    release,
 			}
-			var loginUsers auth.UserRepository = users
-			var managementUsers sessioncase.UserRepository = users
+			var loginRepo auth.Repository = repo
+			var managementUsers sessioncase.UserRepository = repo
 			var loginTx auth.Transactor = tx
 			var managementTx sessioncase.Transactor = tx
 			if tc.loginFirst {
@@ -445,12 +468,11 @@ func TestRevokeAllSerializesWithLogin(t *testing.T) {
 				managementUsers = observer
 			} else {
 				managementTx = held
-				loginUsers = observer
+				loginRepo = observer
 			}
 			login, err := auth.NewService(
 				t.Context(),
-				loginUsers,
-				sessions,
+				loginRepo,
 				loginTx,
 				f.issuer,
 				testPasswordHasher(t),
@@ -460,7 +482,7 @@ func TestRevokeAllSerializesWithLogin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			management, err := sessioncase.NewService(managementUsers, sessions, managementTx, f.issuer)
+			management, err := sessioncase.NewService(managementUsers, repo, managementTx, f.issuer)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -509,7 +531,7 @@ func TestRevokeAllSerializesWithLogin(t *testing.T) {
 			if revokeErr := <-revoked; revokeErr != nil {
 				t.Fatal(revokeErr)
 			}
-			stored, err := sessions.Get(ctx, user.ID, result.value.SessionID)
+			stored, err := repo.GetSession(ctx, user.ID, result.value.SessionID)
 			if err != nil || (stored.RevokedAt != nil) != tc.loginFirst {
 				t.Fatalf("incorrect login/revoke ordering: %v", err)
 			}
