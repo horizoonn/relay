@@ -23,7 +23,10 @@ type App struct {
 	closePublisher          func()
 	processingServer        *grpc.Server
 	processingAddress       string
+	deliveryServer          *grpc.Server
+	deliveryAddress         string
 	processingListenAddress atomic.Pointer[string]
+	deliveryListenAddress   atomic.Pointer[string]
 	metricsAddress          string
 	metricsHandler          http.Handler
 	metricsListenAddress    atomic.Pointer[string]
@@ -42,6 +45,10 @@ func (a *App) HTTPAddress() string {
 
 func (a *App) ProcessingAddress() string {
 	return loadAddress(&a.processingListenAddress)
+}
+
+func (a *App) DeliveryAddress() string {
+	return loadAddress(&a.deliveryListenAddress)
 }
 
 func (a *App) MetricsAddress() string {

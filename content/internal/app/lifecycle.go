@@ -35,6 +35,17 @@ func (a *App) serve(ctx context.Context) error {
 		storeAddress(&a.processingListenAddress, processingListener.Addr().String())
 	}
 
+	var deliveryListener net.Listener
+	if a.deliveryServer != nil {
+		defer a.deliveryServer.Stop()
+		deliveryListener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", a.deliveryAddress)
+		if err != nil {
+			return fmt.Errorf("listen Delivery gRPC: %w", err)
+		}
+		defer func() { _ = deliveryListener.Close() }()
+		storeAddress(&a.deliveryListenAddress, deliveryListener.Addr().String())
+	}
+
 	if a.metricsAddress != "" && a.metricsHandler != nil {
 		metricsAddr, stopMetrics, metricsErr := httpmetrics.StartWithAddr(
 			ctx,
@@ -51,13 +62,18 @@ func (a *App) serve(ctx context.Context) error {
 	}
 
 	storeAddress(&a.listenAddress, listener.Addr().String())
-	serveErr := make(chan error, 2)
+	serveErr := make(chan error, 3)
 	servers := 1
 	go serveHTTP(a.server, listener, "HTTP", serveErr)
 	if processingListener != nil {
 		servers++
 		go serveGRPC(a.processingServer, processingListener, "processing", serveErr)
 		a.log.Info("Content processing gRPC started", zap.String("address", processingListener.Addr().String()))
+	}
+	if deliveryListener != nil {
+		servers++
+		go serveGRPC(a.deliveryServer, deliveryListener, "Delivery", serveErr)
+		a.log.Info("Content Delivery gRPC started", zap.String("address", deliveryListener.Addr().String()))
 	}
 
 	stopWorkers := a.startBackgroundWorkers(ctx)
@@ -150,11 +166,21 @@ func (a *App) shutdown(ctx context.Context) error {
 			close(grpcDone)
 		}()
 	}
+	deliveryDone := make(chan struct{})
+	if a.deliveryServer != nil {
+		go func() {
+			a.deliveryServer.GracefulStop()
+			close(deliveryDone)
+		}()
+	}
 	if err := shutdownHTTP(shutdownCtx, a.server, "HTTP"); err != nil {
 		shutdownErr = errors.Join(shutdownErr, err)
 	}
 	if a.processingServer != nil {
 		shutdownErr = errors.Join(shutdownErr, awaitGRPCStop(shutdownCtx, a.processingServer, grpcDone, "processing"))
+	}
+	if a.deliveryServer != nil {
+		shutdownErr = errors.Join(shutdownErr, awaitGRPCStop(shutdownCtx, a.deliveryServer, deliveryDone, "Delivery"))
 	}
 	return shutdownErr
 }
