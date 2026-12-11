@@ -9,32 +9,27 @@ import (
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"
 	"github.com/horizoonn/relay/identity/internal/secret"
+	"github.com/horizoonn/relay/identity/internal/usecase/email"
 )
 
 type Service struct {
-	notifier  ChangeNotifier
-	users     UserRepository
-	tokens    TokenRepository
-	sessions  SessionRepository
+	repo      Repository
 	tx        Transactor
-	passwords PasswordHasher
+	passwords *password.Hasher
+	notifier  *email.Requests
 }
 
 func NewService(
-	users UserRepository,
-	tokens TokenRepository,
-	sessions SessionRepository,
+	repo Repository,
 	tx Transactor,
-	passwords PasswordHasher,
-	notifier ChangeNotifier,
+	passwords *password.Hasher,
+	notifier *email.Requests,
 ) (*Service, error) {
-	if users == nil || tokens == nil || sessions == nil || tx == nil || passwords == nil || notifier == nil {
-		return nil, errors.New("account service requires repositories, transaction manager and password hasher")
+	if repo == nil || tx == nil || passwords == nil || notifier == nil {
+		return nil, errors.New("account service requires repository, transaction manager, password hasher and email requests")
 	}
 	return &Service{
-		users:     users,
-		tokens:    tokens,
-		sessions:  sessions,
+		repo:      repo,
 		tx:        tx,
 		passwords: passwords,
 		notifier:  notifier,
@@ -55,7 +50,7 @@ func (s *Service) VerifyEmail(ctx context.Context, raw string) error {
 		if err := s.consumeToken(ctx, current.Hash, now); err != nil {
 			return err
 		}
-		if err := s.users.VerifyEmail(ctx, current.UserID, now); err != nil {
+		if err := s.repo.VerifyUserEmail(ctx, current.UserID, now); err != nil {
 			return fmt.Errorf("confirm account email: %w", err)
 		}
 		return nil
@@ -88,17 +83,16 @@ func (s *Service) ResetPassword(ctx context.Context, raw, value string) error {
 		if err := s.consumeToken(ctx, current.Hash, now); err != nil {
 			return err
 		}
-		if err := s.users.UpdatePasswordHash(ctx, current.UserID, hash, now); err != nil {
+		if err := s.repo.UpdateUserPasswordHash(ctx, current.UserID, hash, now); err != nil {
 			return fmt.Errorf("replace account password: %w", err)
 		}
-
-		if err := s.users.VerifyEmail(ctx, current.UserID, now); err != nil {
+		if err := s.repo.VerifyUserEmail(ctx, current.UserID, now); err != nil {
 			return fmt.Errorf("confirm account email: %w", err)
 		}
-		if err := s.sessions.RevokeAll(ctx, current.UserID, now); err != nil {
+		if err := s.repo.RevokeAllSessions(ctx, current.UserID, now); err != nil {
 			return fmt.Errorf("revoke account sessions: %w", err)
 		}
-		if err := s.tokens.InvalidateResets(ctx, current.UserID, now); err != nil {
+		if err := s.repo.InvalidateResetTokens(ctx, current.UserID, now); err != nil {
 			return fmt.Errorf("invalidate password reset tokens: %w", err)
 		}
 		if err := s.notifier.QueuePasswordChanged(ctx, user.Email); err != nil {
@@ -121,17 +115,14 @@ func (s *Service) loadToken(
 	if err != nil {
 		return domain.AccountToken{}, ErrInvalidToken
 	}
-	token, err := s.tokens.Get(ctx, hash)
+	token, err := s.repo.GetAccountToken(ctx, hash)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.AccountToken{}, ErrInvalidToken
 	}
 	if err != nil {
 		return domain.AccountToken{}, fmt.Errorf("load account token: %w", err)
 	}
-	if err := token.Validate(); err != nil {
-		return domain.AccountToken{}, fmt.Errorf("validate account token: %w", err)
-	}
-	if token.Hash != hash || token.Purpose != purpose || !token.Active(time.Now().UTC()) {
+	if token.Purpose != purpose || !token.Active(time.Now().UTC()) {
 		return domain.AccountToken{}, ErrInvalidToken
 	}
 	return token, nil
@@ -142,31 +133,24 @@ func (s *Service) lockToken(
 	initial domain.AccountToken,
 	purpose domain.AccountTokenPurpose,
 ) (domain.User, domain.AccountToken, error) {
-	user, err := s.users.GetForUpdate(ctx, initial.UserID)
+	user, err := s.repo.GetUserForUpdate(ctx, initial.UserID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.User{}, domain.AccountToken{}, ErrInvalidToken
 	}
 	if err != nil {
 		return domain.User{}, domain.AccountToken{}, fmt.Errorf("lock account token user: %w", err)
 	}
-	if validateErr := user.Validate(); validateErr != nil {
-		return domain.User{}, domain.AccountToken{}, fmt.Errorf("validate account token user: %w", validateErr)
-	}
-	if user.State != domain.UserActive || user.ID != initial.UserID {
+	if user.State != domain.UserActive {
 		return domain.User{}, domain.AccountToken{}, ErrInvalidToken
 	}
-	current, err := s.tokens.Get(ctx, initial.Hash)
+	current, err := s.repo.GetAccountToken(ctx, initial.Hash)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.User{}, domain.AccountToken{}, ErrInvalidToken
 	}
 	if err != nil {
 		return domain.User{}, domain.AccountToken{}, fmt.Errorf("reload account token: %w", err)
 	}
-	if err := current.Validate(); err != nil {
-		return domain.User{}, domain.AccountToken{}, fmt.Errorf("validate current account token: %w", err)
-	}
 	if current.UserID != user.ID ||
-		current.Hash != initial.Hash ||
 		current.Purpose != purpose ||
 		!current.Active(time.Now().UTC()) {
 		return domain.User{}, domain.AccountToken{}, ErrInvalidToken
@@ -175,7 +159,7 @@ func (s *Service) lockToken(
 }
 
 func (s *Service) consumeToken(ctx context.Context, hash [32]byte, now time.Time) error {
-	err := s.tokens.Consume(ctx, hash, now)
+	err := s.repo.ConsumeAccountToken(ctx, hash, now)
 	if errors.Is(err, domain.ErrNotFound) {
 		return ErrInvalidToken
 	}

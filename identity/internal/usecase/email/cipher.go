@@ -1,4 +1,4 @@
-package mailcipher
+package email
 
 import (
 	"crypto/aes"
@@ -15,7 +15,7 @@ type Cipher struct {
 	aead cipher.AEAD
 }
 
-func New(key []byte) (*Cipher, error) {
+func NewCipher(key []byte) (*Cipher, error) {
 	if len(key) < 32 {
 		return nil, errors.New("email encryption key requires at least 32 bytes")
 	}

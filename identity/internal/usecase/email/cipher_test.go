@@ -1,4 +1,4 @@
-package mailcipher
+package email
 
 import (
 	"bytes"
@@ -8,11 +8,11 @@ import (
 
 func TestAuthenticatedEncryption(t *testing.T) {
 	key := bytes.Repeat([]byte{1}, 32)
-	cipher, err := New(key)
+	cipher, err := NewCipher(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := New(bytes.Repeat([]byte{2}, 32))
+	other, err := NewCipher(bytes.Repeat([]byte{2}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestAuthenticatedEncryption(t *testing.T) {
 			t.Fatalf("size=%d err=%v", size, err)
 		}
 	}
-	if _, err := New(key[:31]); err == nil {
+	if _, err := NewCipher(key[:31]); err == nil {
 		t.Fatal("short key accepted")
 	}
 }

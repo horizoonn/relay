@@ -20,7 +20,7 @@ func (s *Service) Logout(ctx context.Context, rawRefresh, rawCSRF string) error 
 	if err != nil {
 		return ErrCSRF
 	}
-	initial, err := s.sessions.GetByRefreshHash(ctx, hash)
+	initial, err := s.sessions.GetSessionByRefreshHash(ctx, hash)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil
 	}
@@ -28,7 +28,7 @@ func (s *Service) Logout(ctx context.Context, rawRefresh, rawCSRF string) error 
 		return fmt.Errorf("load logout session: %w", err)
 	}
 	err = s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
-		_, current, lockErr := s.lockSession(ctx, initial)
+		_, current, lockErr := s.lockUserSession(ctx, initial.UserID, initial.ID, false)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -42,7 +42,7 @@ func (s *Service) Logout(ctx context.Context, rawRefresh, rawCSRF string) error 
 		if now.Before(current.CreatedAt) {
 			return ErrUnauthenticated
 		}
-		if revokeErr := s.sessions.Revoke(ctx, current.UserID, current.ID, now); revokeErr != nil {
+		if revokeErr := s.sessions.RevokeSession(ctx, current.UserID, current.ID, now); revokeErr != nil {
 			return fmt.Errorf("persist logout revocation: %w", revokeErr)
 		}
 		return nil

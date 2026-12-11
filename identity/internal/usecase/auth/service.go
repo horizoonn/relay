@@ -5,32 +5,30 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/horizoonn/relay/identity/internal/password"
 	"github.com/horizoonn/relay/identity/internal/secret"
 )
 
 type Service struct {
-	users        UserRepository
-	sessions     SessionRepository
+	repo         Repository
 	tx           Transactor
 	issuer       AccessIssuer
 	dummyHash    string
-	passwords    PasswordHasher
+	passwords    *password.Hasher
 	limiter      RateLimiter
 	verification VerificationQueue
 }
 
 func NewService(
 	ctx context.Context,
-	users UserRepository,
-	sessions SessionRepository,
+	repo Repository,
 	tx Transactor,
 	issuer AccessIssuer,
-	passwords PasswordHasher,
+	passwords *password.Hasher,
 	limiter RateLimiter,
 	verification VerificationQueue,
 ) (*Service, error) {
-	if users == nil ||
-		sessions == nil ||
+	if repo == nil ||
 		tx == nil ||
 		issuer == nil ||
 		limiter == nil ||
@@ -47,8 +45,7 @@ func NewService(
 		return nil, fmt.Errorf("hash login timing credential: %w", err)
 	}
 	return &Service{
-		users:        users,
-		sessions:     sessions,
+		repo:         repo,
 		tx:           tx,
 		issuer:       issuer,
 		dummyHash:    dummyHash,

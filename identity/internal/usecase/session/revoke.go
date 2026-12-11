@@ -29,15 +29,12 @@ func (s *Service) Revoke(
 		}
 		target := current
 		if targetID != current.ID {
-			target, err = s.sessions.GetForUpdate(ctx, userID, targetID)
+			target, err = s.sessions.GetSessionForUpdate(ctx, userID, targetID)
 			if errors.Is(err, domain.ErrNotFound) {
 				return ErrSessionNotFound
 			}
 			if err != nil {
 				return fmt.Errorf("lock revocation target: %w", err)
-			}
-			if err := target.Validate(); err != nil {
-				return fmt.Errorf("validate revocation target: %w", err)
 			}
 			if target.ID != targetID || target.UserID != userID {
 				return ErrSessionNotFound
@@ -47,7 +44,7 @@ func (s *Service) Revoke(
 		if target.RevokedAt != nil || !now.Before(target.ExpiresAt) {
 			return nil
 		}
-		if revokeErr := s.sessions.Revoke(ctx, userID, targetID, now); revokeErr != nil {
+		if revokeErr := s.sessions.RevokeSession(ctx, userID, targetID, now); revokeErr != nil {
 			return fmt.Errorf("persist session revocation: %w", revokeErr)
 		}
 		return nil
@@ -68,7 +65,7 @@ func (s *Service) RevokeAll(
 		if _, err := s.lockActiveCaller(ctx, userID, callerID, rawCSRF); err != nil {
 			return err
 		}
-		if revokeErr := s.sessions.RevokeAll(ctx, userID, time.Now().UTC()); revokeErr != nil {
+		if revokeErr := s.sessions.RevokeAllSessions(ctx, userID, time.Now().UTC()); revokeErr != nil {
 			return fmt.Errorf("persist all session revocations: %w", revokeErr)
 		}
 		return nil
@@ -91,24 +88,11 @@ func (s *Service) lockActiveCaller(
 	if err != nil {
 		return domain.Session{}, ErrCSRF
 	}
-	user, err := s.users.GetForUpdate(ctx, userID)
+	_, current, err := s.lockUserSession(ctx, userID, callerID, true)
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("lock session management user: %w", authenticationError(err))
+		return domain.Session{}, err
 	}
-	if err = user.Validate(); err != nil {
-		return domain.Session{}, fmt.Errorf("validate session management user: %w", err)
-	}
-	if user.ID != userID || user.State != domain.UserActive {
-		return domain.Session{}, ErrUnauthenticated
-	}
-	current, err := s.sessions.GetForUpdate(ctx, userID, callerID)
-	if err != nil {
-		return domain.Session{}, fmt.Errorf("lock session management caller: %w", authenticationError(err))
-	}
-	if err := current.Validate(); err != nil {
-		return domain.Session{}, fmt.Errorf("validate session management caller: %w", err)
-	}
-	if current.ID != callerID || current.UserID != userID || !current.Active(time.Now().UTC()) {
+	if !current.Active(time.Now().UTC()) {
 		return domain.Session{}, ErrUnauthenticated
 	}
 	if subtle.ConstantTimeCompare(current.CSRFHash[:], csrfHash[:]) != 1 {

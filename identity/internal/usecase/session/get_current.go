@@ -27,7 +27,7 @@ func (s *Service) GetCurrent(
 	if err != nil {
 		return Current{}, err
 	}
-	user, err := s.users.Get(ctx, userID)
+	user, err := s.users.GetUserByID(ctx, userID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return Current{}, ErrUnauthenticated
 	}
@@ -51,7 +51,7 @@ func (s *Service) getActiveSession(
 	userID uuid.UUID,
 	sessionID uuid.UUID,
 ) (domain.Session, error) {
-	current, err := s.sessions.Get(ctx, userID, sessionID)
+	current, err := s.sessions.GetSession(ctx, userID, sessionID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.Session{}, ErrUnauthenticated
 	}

@@ -50,7 +50,7 @@ func (s *Service) ListActive(
 	if _, err := s.GetCurrent(ctx, userID, callerID); err != nil {
 		return Page{}, err
 	}
-	page, err := s.sessions.ListActive(ctx, userID, time.Now().UTC(), params)
+	page, err := s.sessions.ListActiveSessions(ctx, userID, time.Now().UTC(), params)
 	if err != nil {
 		return Page{}, fmt.Errorf("list active sessions: %w", err)
 	}

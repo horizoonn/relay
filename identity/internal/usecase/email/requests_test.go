@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
-	"github.com/horizoonn/relay/identity/internal/mailcipher"
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
 	"github.com/horizoonn/relay/identity/internal/secret"
 )
@@ -17,7 +16,7 @@ type requestQueue struct {
 	err  error
 }
 
-func (q *requestQueue) Create(_ context.Context, job MailJob) error {
+func (q *requestQueue) CreateEmailJob(_ context.Context, job MailJob) error {
 	if q.err != nil {
 		return q.err
 	}
@@ -43,7 +42,7 @@ func (l *requestLimiter) Allow(
 }
 
 func TestRequestsQueueEncryptedPayload(t *testing.T) {
-	cipher, err := mailcipher.New([]byte("unit-mail-encryption-key-at-least-32-bytes"))
+	cipher, err := NewCipher([]byte("unit-mail-encryption-key-at-least-32-bytes"))
 	if err != nil {
 		t.Fatal(err)
 	}
