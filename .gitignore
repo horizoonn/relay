@@ -28,6 +28,7 @@ profile.cov
 # .vscode/
 
 /bin/
+/.task/
 /coverage/
 /node_modules/
 /shared/pkg/openapi/
@@ -41,7 +42,3 @@ profile.cov
 
 __pycache__/
 *.pyc
-
-# Generated unit-test mocks
-/identity/internal/usecase/session/mocks/
-/identity/internal/usecase/email/mocks/
