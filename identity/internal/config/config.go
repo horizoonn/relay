@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -29,6 +30,7 @@ type AppConfig struct {
 type HTTPConfig struct {
 	TrustedProxyPrefixes []string `env:"TRUSTED_PROXY_PREFIXES" envSeparator:","`
 	Address              string   `env:"HTTP_ADDR" envDefault:":8080"`
+	MetricsAddress       string   `env:"METRICS_ADDR"`
 	CursorSigningKey     string   `env:"CURSOR_SIGNING_KEY,required,notEmpty"`
 	AllowedOrigin        string   `env:"ALLOWED_ORIGIN,required,notEmpty"`
 }
@@ -47,11 +49,10 @@ func Load() (Config, error) {
 			ServiceName: "identity",
 		},
 	}
-	err := env.ParseWithOptions(&cfg, env.Options{
+	if err := env.ParseWithOptions(&cfg, env.Options{
 		Prefix: "IDENTITY_",
-	})
-	if err != nil {
-		return Config{}, fmt.Errorf("parse Identity environment: %w", err)
+	}); err != nil {
+		return Config{}, errors.New("parse Identity environment: invalid or missing environment variable")
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, fmt.Errorf("validate Identity config: %w", err)

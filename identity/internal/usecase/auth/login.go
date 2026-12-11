@@ -10,6 +10,7 @@ import (
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
+	"github.com/horizoonn/relay/identity/internal/secret"
 )
 
 type LoginResult struct {
@@ -56,7 +57,7 @@ func (s *Service) verifyPasswordCredentials(
 	email string,
 	value string,
 ) (domain.User, string, error) {
-	user, hash, err := s.users.GetByEmailWithPasswordHash(ctx, email)
+	user, hash, err := s.repo.GetUserByEmailWithPasswordHash(ctx, email)
 	missing := errors.Is(err, domain.ErrNotFound)
 	if missing {
 		hash = s.dummyHash
@@ -67,13 +68,7 @@ func (s *Service) verifyPasswordCredentials(
 	if err != nil {
 		return domain.User{}, "", fmt.Errorf("verify login password: %w", err)
 	}
-	if !matched || missing {
-		return domain.User{}, "", ErrInvalidCredentials
-	}
-	if err = user.Validate(); err != nil {
-		return domain.User{}, "", fmt.Errorf("validate login user: %w", err)
-	}
-	if user.State != domain.UserActive {
+	if !matched || missing || user.State != domain.UserActive {
 		return domain.User{}, "", ErrInvalidCredentials
 	}
 	return user, hash, nil
@@ -84,31 +79,72 @@ func (s *Service) recheckPasswordCredentials(
 	id uuid.UUID,
 	verifiedHash string,
 ) (domain.User, error) {
-	current, err := s.users.GetForUpdate(ctx, id)
+	current, currentHash, err := s.repo.GetUserWithPasswordForUpdate(ctx, id)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.User{}, ErrInvalidCredentials
 	}
 	if err != nil {
-		return domain.User{}, fmt.Errorf("lock login user: %w", err)
+		return domain.User{}, fmt.Errorf("lock login credentials: %w", err)
 	}
-	if err = current.Validate(); err != nil {
-		return domain.User{}, fmt.Errorf("validate locked login user: %w", err)
-	}
-	if current.State != domain.UserActive {
+	if current.State != domain.UserActive || currentHash != verifiedHash {
 		return domain.User{}, ErrInvalidCredentials
 	}
 	if current.EmailVerifiedAt == nil {
 		return domain.User{}, ErrEmailNotVerified
 	}
-	currentHash, err := s.users.GetPasswordHash(ctx, id)
-	if errors.Is(err, domain.ErrNotFound) {
-		return domain.User{}, ErrInvalidCredentials
-	}
-	if err != nil {
-		return domain.User{}, fmt.Errorf("reload password credentials: %w", err)
-	}
-	if currentHash != verifiedHash {
-		return domain.User{}, ErrInvalidCredentials
-	}
 	return current, nil
+}
+
+func (s *Service) completeLogin(
+	ctx context.Context,
+	userID uuid.UUID,
+	verifiedHash, replacementHash string,
+) (LoginResult, error) {
+	refresh, refreshHash, err := secret.NewPair()
+	if err != nil {
+		return LoginResult{}, fmt.Errorf("generate refresh credential: %w", err)
+	}
+	csrf, csrfHash, err := secret.NewPair()
+	if err != nil {
+		return LoginResult{}, fmt.Errorf("generate session CSRF: %w", err)
+	}
+
+	var result LoginResult
+	err = s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		current, loadErr := s.recheckPasswordCredentials(ctx, userID, verifiedHash)
+		if loadErr != nil {
+			return loadErr
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		sess, sessionErr := domain.NewSession(current.ID, csrfHash, now, now.Add(domain.MaxSessionLifetime))
+		if sessionErr != nil {
+			return fmt.Errorf("create login session: %w", sessionErr)
+		}
+		if replacementHash != "" {
+			if updateErr := s.repo.RehashUserPassword(ctx, current.ID, replacementHash); updateErr != nil {
+				return fmt.Errorf("persist replacement password hash: %w", updateErr)
+			}
+		}
+		if createErr := s.repo.CreateSession(ctx, sess, refreshHash); createErr != nil {
+			return fmt.Errorf("persist login session: %w", createErr)
+		}
+		access, issueErr := s.issuer.Issue(current.ID, sess.ID, csrfHash, sess.ExpiresAt)
+		if issueErr != nil {
+			return fmt.Errorf("issue login access token: %w", issueErr)
+		}
+		result = LoginResult{
+			UserID:           current.ID,
+			SessionID:        sess.ID,
+			SessionExpiresAt: sess.ExpiresAt,
+			AccessToken:      access.Raw,
+			AccessExpiresAt:  access.ExpiresAt,
+			RefreshToken:     refresh,
+			CSRFToken:        csrf,
+		}
+		return nil
+	})
+	if err != nil {
+		return LoginResult{}, fmt.Errorf("complete login transaction: %w", err)
+	}
+	return result, nil
 }

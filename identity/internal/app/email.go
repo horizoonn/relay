@@ -36,13 +36,12 @@ func (a *App) runEmailWorker(ctx context.Context, warning *rate.Limiter) {
 			if ctx.Err() != nil {
 				return
 			}
-			operation, cancel := context.WithTimeout(ctx, 10*time.Second)
-			worked, err := a.email.DeliverOne(operation)
+			opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			worked, err := a.email.DeliverOne(opCtx)
 			cancel()
 			if err != nil && ctx.Err() == nil && warning.Allow() {
 				fields := logger.ErrorFields(err)
-				var delivery *smtpclient.DeliveryError
-				if errors.As(err, &delivery) {
+				if delivery, ok := errors.AsType[*smtpclient.DeliveryError](err); ok {
 					fields = []zap.Field{
 						zap.String("operation", "smtp_"+delivery.Operation),
 						zap.String("error_kind", delivery.Kind),

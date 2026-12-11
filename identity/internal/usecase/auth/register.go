@@ -23,7 +23,7 @@ func (s *Service) Register(ctx context.Context, email, value string) (uuid.UUID,
 		return uuid.Nil(), fmt.Errorf("hash registration password: %w", err)
 	}
 	err = s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
-		if createErr := s.users.Create(ctx, user, hash); createErr != nil {
+		if createErr := s.repo.CreateUser(ctx, user, hash); createErr != nil {
 			return fmt.Errorf("create account: %w", createErr)
 		}
 		if queueErr := s.verification.QueueVerification(ctx, user.Email); queueErr != nil {

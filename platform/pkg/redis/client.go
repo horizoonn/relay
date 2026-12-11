@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -8,6 +9,9 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
+
+	"github.com/horizoonn/relay/platform/pkg/logger"
 )
 
 type Config struct {
@@ -54,4 +58,23 @@ func NewClient(cfg Config) (*redis.Client, error) {
 		MaxActiveConns:        cfg.MaxConnections,
 		ConnMaxIdleTime:       5 * time.Minute,
 	}), nil
+}
+
+func ConnectAndPing(
+	ctx context.Context,
+	cfg Config,
+	log *zap.Logger,
+	warnMessage string,
+) (*redis.Client, error) {
+	client, err := NewClient(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create Redis client: %w", err)
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	pingErr := client.Ping(pingCtx).Err()
+	cancel()
+	if pingErr != nil && log != nil {
+		log.Warn(warnMessage, logger.ErrorFields(pingErr)...)
+	}
+	return client, nil
 }

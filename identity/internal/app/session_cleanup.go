@@ -12,12 +12,11 @@ const (
 	sessionCleanupInterval  = 5 * time.Minute
 	sessionCleanupGrace     = time.Hour
 	sessionCleanupBatchSize = 10
+	tokenCleanupBatchSize   = 100
 	sessionCleanupBudget    = 5 * time.Second
 )
 
-type sessionCleaner interface {
-	DeleteExpired(context.Context, time.Time, int) (int64, error)
-}
+type expiredCleaner func(context.Context, time.Time, int) (int64, error)
 
 func (a *App) runSessionCleanup(ctx context.Context) {
 	ticker := time.NewTicker(sessionCleanupInterval)
@@ -33,26 +32,26 @@ func (a *App) runSessionCleanup(ctx context.Context) {
 }
 
 func (a *App) cleanExpiredSessions(ctx context.Context) {
-	cycle, cancel := context.WithTimeout(ctx, sessionCleanupBudget)
+	cycleCtx, cancel := context.WithTimeout(ctx, sessionCleanupBudget)
 	defer cancel()
 	cutoff := time.Now().UTC().Add(-sessionCleanupGrace)
 	if a.tokens != nil {
-		for cycle.Err() == nil {
-			deleted, err := a.tokens.DeleteExpired(cycle, time.Now().UTC(), 100)
+		for cycleCtx.Err() == nil {
+			deleted, err := a.tokens(cycleCtx, time.Now().UTC(), tokenCleanupBatchSize)
 			if err != nil {
 				if ctx.Err() == nil {
 					a.log.Error("expired account token cleanup failed", logger.ErrorFields(err)...)
 				}
 				break
 			}
-			if deleted < 100 {
+			if deleted < tokenCleanupBatchSize {
 				break
 			}
 		}
 	}
 	var total int64
-	for cycle.Err() == nil {
-		deleted, err := a.sessions.DeleteExpired(cycle, cutoff, sessionCleanupBatchSize)
+	for cycleCtx.Err() == nil {
+		deleted, err := a.sessions(cycleCtx, cutoff, sessionCleanupBatchSize)
 		if err != nil {
 			if ctx.Err() == nil {
 				a.log.Error("expired session cleanup failed", append([]zap.Field{

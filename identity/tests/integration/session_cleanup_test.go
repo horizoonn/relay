@@ -35,8 +35,8 @@ func TestSessionCleanupBoundary(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			value := addSession(t, f, ctx, cutoff.Add(-time.Hour), cutoff.Add(tc.delta))
-			count, err := f.sessions.DeleteExpired(ctx, cutoff, 10)
+			value := addSession(t, ctx, f, cutoff.Add(-time.Hour), cutoff.Add(tc.delta))
+			count, err := f.repo.DeleteExpiredSessions(ctx, cutoff, 10)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -47,7 +47,7 @@ func TestSessionCleanupBoundary(t *testing.T) {
 			if count != want {
 				t.Fatalf("deleted=%d want=%d", count, want)
 			}
-			_, err = f.sessions.Get(ctx, f.current.UserID, value.ID)
+			_, err = f.repo.GetSession(ctx, f.current.UserID, value.ID)
 			if tc.deleted && !errors.Is(err, domain.ErrNotFound) {
 				t.Fatalf("expired parent remains: %v", err)
 			}
@@ -76,9 +76,9 @@ func TestSessionCleanupBoundary(t *testing.T) {
 func TestCleanupSkipsLockedParentsAndLimitsBatch(t *testing.T) {
 	f, ctx := lifecycle(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	locked := addSession(t, f, ctx, cutoff.Add(-time.Hour), cutoff)
+	locked := addSession(t, ctx, f, cutoff.Add(-time.Hour), cutoff)
 	for range 3 {
-		addSession(t, f, ctx, cutoff.Add(-time.Hour), cutoff)
+		addSession(t, ctx, f, cutoff.Add(-time.Hour), cutoff)
 	}
 	tx, err := f.pool.Begin(ctx)
 	if err != nil {
@@ -89,18 +89,18 @@ func TestCleanupSkipsLockedParentsAndLimitsBatch(t *testing.T) {
 		t.Fatal(lockErr)
 	}
 	short, cancel := context.WithTimeout(ctx, time.Second)
-	count, err := f.sessions.DeleteExpired(short, cutoff, 2)
+	count, err := f.repo.DeleteExpiredSessions(short, cutoff, 2)
 	cancel()
 	if err != nil || count != 2 {
 		t.Fatalf("locked row blocked cleanup: count=%d error=%v", count, err)
 	}
-	if _, err = f.sessions.Get(ctx, f.current.UserID, locked.ID); err != nil {
+	if _, err = f.repo.GetSession(ctx, f.current.UserID, locked.ID); err != nil {
 		t.Fatal("locked parent was deleted")
 	}
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	count, err = f.sessions.DeleteExpired(ctx, cutoff, 2)
+	count, err = f.repo.DeleteExpiredSessions(ctx, cutoff, 2)
 	if err != nil || count != 2 {
 		t.Fatalf("remaining cleanup: %d %v", count, err)
 	}
@@ -110,7 +110,7 @@ func TestConcurrentSessionCleanup(t *testing.T) {
 	f, ctx := lifecycle(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	for range 12 {
-		addSession(t, f, ctx, cutoff.Add(-time.Hour), cutoff)
+		addSession(t, ctx, f, cutoff.Add(-time.Hour), cutoff)
 	}
 	start := make(chan struct{})
 	type result struct {
@@ -121,7 +121,7 @@ func TestConcurrentSessionCleanup(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			count, err := f.sessions.DeleteExpired(ctx, cutoff, 10)
+			count, err := f.repo.DeleteExpiredSessions(ctx, cutoff, 10)
 			done <- result{
 				count,
 				err,
@@ -137,11 +137,11 @@ func TestConcurrentSessionCleanup(t *testing.T) {
 		}
 		total += result.count
 	}
-	remaining, err := f.sessions.DeleteExpired(ctx, cutoff, 10)
+	remaining, err := f.repo.DeleteExpiredSessions(ctx, cutoff, 10)
 	if err != nil || total+remaining != 12 {
 		t.Fatalf("concurrent deletion total=%d remaining=%d error=%v", total, remaining, err)
 	}
-	if _, err := f.sessions.Get(ctx, f.current.UserID, f.current.ID); err != nil {
+	if _, err := f.repo.GetSession(ctx, f.current.UserID, f.current.ID); err != nil {
 		t.Fatal("active session lost")
 	}
 }
@@ -159,7 +159,7 @@ func TestCleanupPreservesRefreshReplay(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := f.sessions.DeleteExpired(ctx, time.Now().UTC().Add(-time.Hour), 10); err != nil || count != 0 {
+	if count, err := f.repo.DeleteExpiredSessions(ctx, time.Now().UTC().Add(-time.Hour), 10); err != nil || count != 0 {
 		t.Fatalf("active family cleanup: %d %v", count, err)
 	}
 	if _, err := f.service.Refresh(ctx, f.rawRefresh, f.rawCSRF); !errors.Is(err, sessioncase.ErrUnauthenticated) {
@@ -173,7 +173,7 @@ func TestCleanupPreservesRefreshReplay(t *testing.T) {
 func TestCleanupCascadesLongRefreshHistory(t *testing.T) {
 	f, ctx := lifecycle(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	value := addSession(t, f, ctx, cutoff.Add(-time.Hour), cutoff)
+	value := addSession(t, ctx, f, cutoff.Add(-time.Hour), cutoff)
 	if _, err := f.pool.Exec(
 		ctx,
 		`UPDATE identity.refresh_credentials SET used_at=$2 WHERE session_id=$1`,
@@ -199,7 +199,7 @@ func TestCleanupCascadesLongRefreshHistory(t *testing.T) {
 		count != 8641 {
 		t.Fatalf("history fixture: %d %v", count, err)
 	}
-	if deleted, err := f.sessions.DeleteExpired(ctx, cutoff, 1); err != nil || deleted != 1 {
+	if deleted, err := f.repo.DeleteExpiredSessions(ctx, cutoff, 1); err != nil || deleted != 1 {
 		t.Fatalf("large family cleanup: %d %v", deleted, err)
 	}
 	if err := f.pool.QueryRow(
@@ -215,7 +215,7 @@ func TestCleanupCascadesLongRefreshHistory(t *testing.T) {
 func TestCleanupRollback(t *testing.T) {
 	f, ctx := lifecycle(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	value := addSession(t, f, ctx, cutoff.Add(-time.Hour), cutoff)
+	value := addSession(t, ctx, f, cutoff.Add(-time.Hour), cutoff)
 	blocker, err := f.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -229,18 +229,18 @@ func TestCleanupRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	bounded, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	deleted, err := f.sessions.DeleteExpired(bounded, cutoff, 10)
+	deleted, err := f.repo.DeleteExpiredSessions(bounded, cutoff, 10)
 	cancel()
 	if err == nil || deleted != 0 {
 		t.Fatal("blocked cascade ignored timeout")
 	}
-	if _, readErr := f.sessions.Get(ctx, f.current.UserID, value.ID); readErr != nil {
+	if _, readErr := f.repo.GetSession(ctx, f.current.UserID, value.ID); readErr != nil {
 		t.Fatal("failed cascade deleted parent")
 	}
 	if err = blocker.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if deleted, err = f.sessions.DeleteExpired(ctx, cutoff, 10); err != nil || deleted != 1 {
+	if deleted, err = f.repo.DeleteExpiredSessions(ctx, cutoff, 10); err != nil || deleted != 1 {
 		t.Fatalf("cleanup did not recover: %d %v", deleted, err)
 	}
 }

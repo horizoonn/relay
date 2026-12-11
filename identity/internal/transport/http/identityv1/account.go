@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	identityapi "github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
 )
 
 func (h *Handler) RequestEmailVerification(

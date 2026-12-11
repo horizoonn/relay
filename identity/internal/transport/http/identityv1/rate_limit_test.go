@@ -12,7 +12,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/ratelimit"
-	identityapi "github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
 	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/identity/internal/password"
@@ -170,7 +170,7 @@ func TestPublicRouteRateLimits(t *testing.T) {
 			h, err := NewHandler(
 				fakeAuth{},
 				fakeSessions{},
-				rejectingVerifier{},
+				testVerifier(t),
 				testCursors(t),
 				zap.NewNop(),
 				limiterFunc(func(
@@ -191,6 +191,10 @@ func TestPublicRouteRateLimits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			server, err := identityapi.NewServer(h, h)
+			if err != nil {
+				t.Fatal(err)
+			}
 			method := http.MethodPost
 			if tc.scope == identitylimit.LogoutIP {
 				method = http.MethodDelete
@@ -199,6 +203,7 @@ func TestPublicRouteRateLimits(t *testing.T) {
 			called := false
 			response := httptest.NewRecorder()
 			h.limitRequests(
+				server,
 				http.HandlerFunc(func(
 					http.ResponseWriter,
 					*http.Request,
@@ -249,11 +254,9 @@ func TestAuthenticatedRouteRateLimits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			owner, sessionID := uuid.NewV7(), uuid.NewV7()
+			verifier, accessToken := testAccessToken(t, owner, sessionID)
 			h := &Handler{
-				verifier: managementVerifier{
-					owner,
-					sessionID,
-				},
+				verifier: verifier,
 				limiter: limiterFunc(func(_ context.Context, scope identitylimit.Scope, subject string) error {
 					if scope != tc.scope || subject != owner.String() {
 						t.Fatalf("scope=%s subject=%s", scope, subject)
@@ -264,7 +267,7 @@ func TestAuthenticatedRouteRateLimits(t *testing.T) {
 				}),
 			}
 			ctx, err := h.HandleAccessCookie(t.Context(), tc.operation, identityapi.AccessCookie{
-				APIKey: "test-access",
+				APIKey: accessToken,
 			})
 			var exceeded *ratelimit.ExceededError
 			if ctx != nil || !errors.As(err, &exceeded) {
@@ -345,5 +348,3 @@ func TestRateLimitErrors(t *testing.T) {
 		})
 	}
 }
-
-var _ AccessVerifier = managementVerifier{}

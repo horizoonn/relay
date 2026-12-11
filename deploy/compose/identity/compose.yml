@@ -8,11 +8,11 @@ services:
       - ../../env/identity.env
     environment:
       IDENTITY_HTTP_ADDR: ":8080"
+      IDENTITY_METRICS_ADDR: ":9092"
       IDENTITY_DB_HOST: postgres
       IDENTITY_DB_PORT: "5432"
       IDENTITY_REDIS_ADDR: redis:6379
       IDENTITY_ALLOWED_ORIGIN: ${IDENTITY_ALLOWED_ORIGIN:-https://localhost}
-      # Runtime never receives the migrator role credentials from env_file.
       IDENTITY_MIGRATOR_USER: ""
       IDENTITY_MIGRATOR_PASSWORD: ""
       IDENTITY_SIGNING_KEY_FILE: /run/secrets/identity_signing_key
@@ -23,7 +23,15 @@ services:
     depends_on:
       identity-migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     stop_grace_period: 2m5s
+    healthcheck:
+      test: [CMD, /app/identity, health]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
     networks:
       relay-net: {}

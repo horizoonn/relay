@@ -1,4 +1,4 @@
-FROM golang:1.27.0-trixie AS goose-builder
+FROM golang:1.27.5-trixie AS goose-builder
 
 ARG GOOSE_VERSION=v3.27.3
 RUN CGO_ENABLED=0 GOBIN=/out \
@@ -22,7 +22,7 @@ ENV GOOSE_MIGRATION_DIR=/migrations \
     GOOSE_TABLE=goose.goose_db_version
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/run-migrations"]
 
-FROM golang:1.27.0-trixie AS app-builder
+FROM golang:1.27.5-trixie AS app-builder
 
 WORKDIR /src
 
@@ -31,15 +31,17 @@ COPY platform/go.* ./platform/
 COPY shared/go.* ./shared/
 RUN cd identity && GOWORK=off go mod download
 
-COPY identity ./identity
-COPY platform ./platform
-COPY shared ./shared
+COPY shared/api/bundles/identity.openapi.v1.bundle.yaml ./shared/api/bundles/identity.openapi.v1.bundle.yaml
 
 ARG OGEN_VERSION=v1.24.0
 RUN cd shared && GOWORK=off go run github.com/ogen-go/ogen/cmd/ogen@${OGEN_VERSION} \
     --target ./pkg/openapi/identity/v1 \
-    --package identity_v1 \
+    --package identityapi \
     --clean ./api/bundles/identity.openapi.v1.bundle.yaml
+
+COPY identity ./identity
+COPY platform ./platform
+COPY shared ./shared
 
 ARG TARGETOS=linux
 ARG TARGETARCH

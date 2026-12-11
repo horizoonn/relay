@@ -1,9 +1,6 @@
 package ratelimit
 
 import (
-	"context"
-	"errors"
-	"fmt"
 	"time"
 
 	platformlimit "github.com/horizoonn/relay/platform/pkg/ratelimit"
@@ -12,14 +9,35 @@ import (
 	"golang.org/x/time/rate"
 )
 
-type Limiter struct {
-	remote       *platformlimit.RedisLimiter
-	rules        map[Scope]platformlimit.Rule
-	log          *zap.Logger
-	readFallback *rate.Limiter
-	endFallback  *rate.Limiter
-	outageLog    *rate.Limiter
+type Scope string
+
+const (
+	EmailIP      Scope = "email-request-ip"
+	EmailAccount Scope = "email-request-account"
+	ActionIP     Scope = "account-action-ip"
+	LoginIP      Scope = "login-ip"
+	LoginAccount Scope = "login-account"
+	RegisterIP   Scope = "register-ip"
+	RefreshIP    Scope = "refresh-ip"
+	ReadUser     Scope = "read-user"
+	LogoutIP     Scope = "logout-ip"
+	RevokeUser   Scope = "revoke-user"
+)
+
+var allScopes = [...]Scope{
+	LoginIP,
+	LoginAccount,
+	RegisterIP,
+	RefreshIP,
+	ReadUser,
+	LogoutIP,
+	RevokeUser,
+	EmailIP,
+	EmailAccount,
+	ActionIP,
 }
+
+type Limiter = platformlimit.PolicyLimiter[Scope]
 
 func NewLimiter(
 	client *redis.Client,
@@ -28,72 +46,20 @@ func NewLimiter(
 	rules map[Scope]platformlimit.Rule,
 	log *zap.Logger,
 ) (*Limiter, error) {
-	if log == nil {
-		return nil, errors.New("rate limiter logger is required")
+	endFallback := rate.NewLimiter(10, 20)
+	fallbacks := map[Scope]*rate.Limiter{
+		ReadUser:   rate.NewLimiter(50, 100),
+		LogoutIP:   endFallback,
+		RevokeUser: endFallback,
 	}
-	remote, err := platformlimit.NewRedisLimiter(client, "identity:v1", key, timeout)
-	if err != nil {
-		return nil, fmt.Errorf("initialize Redis rate limiter: %w", err)
-	}
-	limits := make(map[Scope]platformlimit.Rule, len(rules))
-	for _, scope := range []Scope{
-		LoginIP,
-		LoginAccount,
-		RegisterIP,
-		RefreshIP,
-		ReadUser,
-		LogoutIP,
-		RevokeUser,
-		EmailIP,
-		EmailAccount,
-		ActionIP,
-	} {
-		rule, ok := rules[scope]
-		if !ok {
-			return nil, fmt.Errorf("missing rate limit rule for %s", scope)
-		}
-		if err := rule.Validate(); err != nil {
-			return nil, fmt.Errorf("validate rate limit rule for %s: %w", scope, err)
-		}
-		limits[scope] = rule
-	}
-	return &Limiter{
-		remote:       remote,
-		rules:        limits,
-		log:          log,
-		readFallback: rate.NewLimiter(50, 100),
-		endFallback:  rate.NewLimiter(10, 20),
-		outageLog:    rate.NewLimiter(rate.Every(time.Minute), 1),
-	}, nil
-}
-
-func (l *Limiter) Allow(ctx context.Context, scope Scope, subject string) error {
-	rule, ok := l.rules[scope]
-	if !ok {
-		return errors.New("invalid rate limit scope")
-	}
-	err := l.remote.Allow(ctx, string(scope), subject, rule)
-	if !errors.Is(err, platformlimit.ErrUnavailable) {
-		return err
-	}
-	var fallback *rate.Limiter
-	switch scope {
-	case ReadUser:
-		fallback = l.readFallback
-	case LogoutIP, RevokeUser:
-		fallback = l.endFallback
-	case LoginIP, LoginAccount, RegisterIP, RefreshIP, EmailIP, EmailAccount, ActionIP:
-		return err
-	default:
-		return err
-	}
-	if !fallback.Allow() {
-		return &platformlimit.ExceededError{
-			RetryAfter: time.Second,
-		}
-	}
-	if l.outageLog.Allow() {
-		l.log.Warn("Redis rate limit unavailable; using local protection", zap.String("scope", string(scope)))
-	}
-	return nil
+	return platformlimit.NewPolicyLimiter(
+		client,
+		"identity:v1",
+		key,
+		timeout,
+		allScopes[:],
+		rules,
+		fallbacks,
+		log,
+	)
 }

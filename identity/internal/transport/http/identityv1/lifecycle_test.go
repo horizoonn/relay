@@ -228,7 +228,7 @@ func TestRefreshAndLogoutResponses(t *testing.T) {
 			h, err := NewHandler(
 				fakeAuth{},
 				svc,
-				rejectingVerifier{},
+				testVerifier(t),
 				testCursors(t),
 				zap.NewNop(),
 				unlimitedLimiter{},

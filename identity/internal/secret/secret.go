@@ -20,6 +20,14 @@ func Generate() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(value[:]), nil
 }
 
+func NewPair() (string, [sha256.Size]byte, error) {
+	raw, err := Generate()
+	if err != nil {
+		return "", [sha256.Size]byte{}, err
+	}
+	return raw, sha256.Sum256([]byte(raw)), nil
+}
+
 func Digest(raw string) ([sha256.Size]byte, error) {
 	if len(raw) != base64.RawURLEncoding.EncodedLen(size) {
 		return [sha256.Size]byte{}, ErrInvalid

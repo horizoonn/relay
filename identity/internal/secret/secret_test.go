@@ -20,13 +20,21 @@ func TestGenerateAndDigest(t *testing.T) {
 		t.Fatal("two generated secrets are identical")
 	}
 	for _, raw := range []string{first, second} {
-		digest, err := Digest(raw)
-		if err != nil {
-			t.Fatal(err)
+		digest, digestErr := Digest(raw)
+		if digestErr != nil {
+			t.Fatal(digestErr)
 		}
 		if digest != sha256.Sum256([]byte(raw)) {
 			t.Fatal("digest does not match generated secret")
 		}
+	}
+	raw, pairDigest, err := NewPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := Digest(raw)
+	if err != nil || digest != pairDigest {
+		t.Fatalf("NewPair digest mismatch: %v", err)
 	}
 }
 

@@ -3,6 +3,7 @@ package identityv1
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -42,7 +43,10 @@ type fakeSessions struct {
 	logout    func(context.Context, string, string) error
 }
 
-func (f fakeSessions) Refresh(ctx context.Context, raw, csrf string) (session.RefreshResult, error) {
+func (f fakeSessions) Refresh(
+	ctx context.Context,
+	raw, csrf string,
+) (session.RefreshResult, error) {
 	return f.refresh(ctx, raw, csrf)
 }
 
@@ -79,10 +83,38 @@ func testCursors(t *testing.T) *CursorCodec {
 	return codec
 }
 
-type rejectingVerifier struct{}
+func testVerifier(t *testing.T) *accessjwt.Verifier {
+	t.Helper()
+	public, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := accessjwt.NewVerifier(map[string]ed25519.PublicKey{"test": public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verifier
+}
 
-func (rejectingVerifier) Verify(string) (accessjwt.Access, error) {
-	return accessjwt.Access{}, accessjwt.ErrInvalidToken
+func testAccessToken(t *testing.T, userID, sessionID uuid.UUID) (*accessjwt.Verifier, string) {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := accessjwt.NewIssuer("test", private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := accessjwt.NewVerifier(map[string]ed25519.PublicKey{"test": public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := issuer.Issue(userID, sessionID, [32]byte{1}, time.Now().UTC().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verifier, token.Raw
 }
 
 func (f fakeAuth) Register(ctx context.Context, email, password string) (uuid.UUID, error) {
@@ -98,7 +130,7 @@ func testServer(t *testing.T, service fakeAuth, logs io.Writer) http.Handler {
 	handler, err := NewHandler(
 		service,
 		fakeSessions{},
-		rejectingVerifier{},
+		testVerifier(t),
 		testCursors(t),
 		testLogger(logs),
 		unlimitedLimiter{},
@@ -475,7 +507,7 @@ func TestNewServerRejectsInvalidConfiguration(t *testing.T) {
 	handler, err := NewHandler(
 		fakeAuth{},
 		fakeSessions{},
-		rejectingVerifier{},
+		testVerifier(t),
 		testCursors(t),
 		zap.NewNop(),
 		unlimitedLimiter{},
@@ -500,7 +532,7 @@ func TestNewServerRejectsInvalidConfiguration(t *testing.T) {
 	if _, err := NewHandler(
 		nil,
 		fakeSessions{},
-		rejectingVerifier{},
+		testVerifier(t),
 		testCursors(t),
 		zap.NewNop(),
 		unlimitedLimiter{},

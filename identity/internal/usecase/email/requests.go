@@ -13,25 +13,13 @@ import (
 	"github.com/horizoonn/relay/identity/internal/secret"
 )
 
-const passwordChangedMail = "password_changed"
-
-type mailPayload struct {
-	Email   string
-	Purpose string
-	Token   string
-}
-
 type Requests struct {
 	queue   EmailQueue
-	cipher  PayloadSealer
+	cipher  *Cipher
 	limiter RateLimiter
 }
 
-func NewRequests(
-	queue EmailQueue,
-	cipher PayloadSealer,
-	limiter RateLimiter,
-) (*Requests, error) {
+func NewRequests(queue EmailQueue, cipher *Cipher, limiter RateLimiter) (*Requests, error) {
 	if queue == nil || cipher == nil || limiter == nil {
 		return nil, errors.New("email requests require queue, cipher and rate limiter")
 	}
@@ -42,30 +30,30 @@ func NewRequests(
 	}, nil
 }
 
-func (s *Requests) RequestVerification(ctx context.Context, email string) error {
-	return s.request(ctx, email, domain.VerifyEmail, true)
+func (r *Requests) RequestVerification(ctx context.Context, address string) error {
+	return r.request(ctx, address, domain.VerifyEmail, true)
 }
 
-func (s *Requests) RequestPasswordReset(ctx context.Context, email string) error {
-	return s.request(ctx, email, domain.ResetPassword, true)
+func (r *Requests) RequestPasswordReset(ctx context.Context, address string) error {
+	return r.request(ctx, address, domain.ResetPassword, true)
 }
 
-func (s *Requests) QueueVerification(ctx context.Context, email string) error {
-	return s.request(ctx, email, domain.VerifyEmail, false)
+func (r *Requests) QueueVerification(ctx context.Context, address string) error {
+	return r.request(ctx, address, domain.VerifyEmail, false)
 }
 
-func (s *Requests) request(
+func (r *Requests) request(
 	ctx context.Context,
-	email string,
+	address string,
 	purpose domain.AccountTokenPurpose,
 	limit bool,
 ) error {
-	email, err := domain.NormalizeEmail(email)
+	normalized, err := domain.NormalizeEmail(address)
 	if err != nil {
 		return err
 	}
 	if limit {
-		if limitErr := s.limiter.Allow(ctx, identitylimit.EmailAccount, email); limitErr != nil {
+		if limitErr := r.limiter.Allow(ctx, identitylimit.EmailAccount, normalized); limitErr != nil {
 			return fmt.Errorf("limit account email request: %w", limitErr)
 		}
 	}
@@ -73,34 +61,30 @@ func (s *Requests) request(
 	if err != nil {
 		return fmt.Errorf("generate account email token: %w", err)
 	}
-	return s.enqueue(ctx, mailPayload{
-		Email:   email,
+	return r.enqueue(ctx, mailPayload{
+		Email:   normalized,
 		Purpose: string(purpose),
 		Token:   token,
 	}, purpose.Lifetime())
 }
 
-func (s *Requests) QueuePasswordChanged(ctx context.Context, email string) error {
-	email, err := domain.NormalizeEmail(email)
+func (r *Requests) QueuePasswordChanged(ctx context.Context, address string) error {
+	normalized, err := domain.NormalizeEmail(address)
 	if err != nil {
 		return err
 	}
-	return s.enqueue(ctx, mailPayload{
-		Email:   email,
+	return r.enqueue(ctx, mailPayload{
+		Email:   normalized,
 		Purpose: passwordChangedMail,
-	}, 24*time.Hour)
+	}, passwordChangedMailLifetime)
 }
 
-func (s *Requests) enqueue(
-	ctx context.Context,
-	payload mailPayload,
-	lifetime time.Duration,
-) error {
+func (r *Requests) enqueue(ctx context.Context, payload mailPayload, lifetime time.Duration) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("encode email payload: %w", err)
 	}
-	encrypted, err := s.cipher.Seal(encoded)
+	encrypted, err := r.cipher.Seal(encoded)
 	if err != nil {
 		return fmt.Errorf("encrypt email payload: %w", err)
 	}
@@ -111,7 +95,7 @@ func (s *Requests) enqueue(
 		CreatedAt:        now,
 		ExpiresAt:        now.Add(lifetime),
 	}
-	if queueErr := s.queue.Create(ctx, job); queueErr != nil {
+	if queueErr := r.queue.CreateEmailJob(ctx, job); queueErr != nil {
 		return fmt.Errorf("enqueue email job: %w", queueErr)
 	}
 	return nil

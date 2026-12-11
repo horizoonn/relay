@@ -29,8 +29,6 @@ CREATE INDEX account_tokens_user_purpose_idx
     ON identity.account_tokens (user_id, purpose)
     WHERE used_at IS NULL;
 
--- Encrypted requests are queued even for unknown email addresses. HTTP does not
--- wait for account lookup or SMTP. The worker silently discards ineligible jobs.
 CREATE TABLE identity.email_jobs (
     id                UUID        PRIMARY KEY,
     encrypted_payload BYTEA       NOT NULL,

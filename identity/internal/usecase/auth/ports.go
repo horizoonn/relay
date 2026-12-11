@@ -11,16 +11,12 @@ import (
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
 )
 
-type UserRepository interface {
-	Create(context.Context, domain.User, string) error
-	GetByEmailWithPasswordHash(context.Context, string) (domain.User, string, error)
-	GetForUpdate(context.Context, uuid.UUID) (domain.User, error)
-	GetPasswordHash(context.Context, uuid.UUID) (string, error)
-	RehashPassword(context.Context, uuid.UUID, string) error
-}
-
-type SessionRepository interface {
-	Create(context.Context, domain.Session, [32]byte) error
+type Repository interface {
+	CreateUser(context.Context, domain.User, string) error
+	GetUserByEmailWithPasswordHash(context.Context, string) (domain.User, string, error)
+	GetUserWithPasswordForUpdate(context.Context, uuid.UUID) (domain.User, string, error)
+	RehashUserPassword(context.Context, uuid.UUID, string) error
+	CreateSession(context.Context, domain.Session, [32]byte) error
 }
 
 type Transactor interface {
@@ -37,9 +33,4 @@ type RateLimiter interface {
 
 type VerificationQueue interface {
 	QueueVerification(context.Context, string) error
-}
-
-type PasswordHasher interface {
-	Hash(context.Context, string) (string, error)
-	Verify(context.Context, string, string) (bool, error)
 }

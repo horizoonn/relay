@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 )
 
@@ -22,7 +23,11 @@ func WithRequestID(ctx context.Context, id string) context.Context {
 func RequestIDs(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Request-ID")
-		if len(r.Header.Values("X-Request-ID")) != 1 || len(id) == 0 || len(id) > 128 || strings.ContainsAny(id, "\r\n\x00") {
+		if len(r.Header.Values("X-Request-ID")) != 1 ||
+			len(id) == 0 ||
+			len(id) > 128 ||
+			!utf8.ValidString(id) ||
+			strings.ContainsAny(id, "\r\n\x00") {
 			id = uuid.NewV7().String()
 		}
 		w.Header().Set("X-Request-ID", id)

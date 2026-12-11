@@ -11,19 +11,19 @@ import (
 )
 
 type UserRepository interface {
-	Get(context.Context, uuid.UUID) (domain.User, error)
-	GetForUpdate(context.Context, uuid.UUID) (domain.User, error)
+	GetUserByID(context.Context, uuid.UUID) (domain.User, error)
+	GetUserForUpdate(context.Context, uuid.UUID) (domain.User, error)
 }
 
 type SessionRepository interface {
-	Get(context.Context, uuid.UUID, uuid.UUID) (domain.Session, error)
-	GetByRefreshHash(context.Context, [32]byte) (domain.Session, error)
-	GetForUpdate(context.Context, uuid.UUID, uuid.UUID) (domain.Session, error)
+	GetSession(context.Context, uuid.UUID, uuid.UUID) (domain.Session, error)
+	GetSessionByRefreshHash(context.Context, [32]byte) (domain.Session, error)
+	GetSessionForUpdate(context.Context, uuid.UUID, uuid.UUID) (domain.Session, error)
 	GetRefreshCredential(context.Context, [32]byte) (domain.RefreshCredential, error)
 	RotateRefreshCredential(context.Context, [32]byte, domain.RefreshCredential) error
-	Revoke(context.Context, uuid.UUID, uuid.UUID, time.Time) error
-	RevokeAll(context.Context, uuid.UUID, time.Time) error
-	ListActive(context.Context, uuid.UUID, time.Time, ListParams) (Page, error)
+	RevokeSession(context.Context, uuid.UUID, uuid.UUID, time.Time) error
+	RevokeAllSessions(context.Context, uuid.UUID, time.Time) error
+	ListActiveSessions(context.Context, uuid.UUID, time.Time, ListParams) (Page, error)
 }
 
 type Transactor interface {

@@ -5,28 +5,24 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 	"uuid"
 
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/secret"
 	"github.com/horizoonn/relay/identity/internal/usecase/email"
-	"github.com/horizoonn/relay/identity/internal/usecase/email/mocks"
 )
-
-type plaintextPayload struct{}
-
-func (plaintextPayload) Open(value []byte) ([]byte, error) { return value, nil }
 
 type directMailTransaction struct{}
 
-func (directMailTransaction) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
+func (directMailTransaction) WithinTransaction(
+	ctx context.Context,
+	fn func(context.Context) error,
+) error {
 	return fn(ctx)
 }
 
@@ -35,12 +31,111 @@ type sendError struct{ permanent bool }
 func (e *sendError) Error() string   { return "delivery failed" }
 func (e *sendError) Permanent() bool { return e.permanent }
 
+type fakeMailQueue struct {
+	job         email.MailJob
+	claimErr    error
+	prepareErr  error
+	deleteErr   error
+	retryErr    error
+	claimedAt   []time.Time
+	prepared    []domain.User
+	deleted     []email.MailJob
+	retriedJobs []email.MailJob
+	retriedAt   []time.Time
+}
+
+func (q *fakeMailQueue) ClaimEmailJob(_ context.Context, now time.Time) (email.MailJob, error) {
+	q.claimedAt = append(q.claimedAt, now)
+	if q.claimErr != nil {
+		return email.MailJob{}, q.claimErr
+	}
+	return q.job, nil
+}
+
+func (q *fakeMailQueue) MarkEmailJobPrepared(
+	_ context.Context,
+	_ email.MailJob,
+	user domain.User,
+) error {
+	q.prepared = append(q.prepared, user)
+	return q.prepareErr
+}
+
+func (q *fakeMailQueue) DeleteEmailJob(_ context.Context, job email.MailJob) error {
+	q.deleted = append(q.deleted, job)
+	return q.deleteErr
+}
+
+func (q *fakeMailQueue) RetryEmailJob(_ context.Context, job email.MailJob, next time.Time) error {
+	q.retriedJobs = append(q.retriedJobs, job)
+	q.retriedAt = append(q.retriedAt, next)
+	return q.retryErr
+}
+
+type fakeDeliveryUsers struct {
+	user                     domain.User
+	err                      error
+	getByEmailCalls          int
+	getForUpdateByEmailCalls int
+}
+
+func (u *fakeDeliveryUsers) GetUserByEmail(_ context.Context, _ string) (domain.User, error) {
+	u.getByEmailCalls++
+	return u.user, u.err
+}
+
+func (u *fakeDeliveryUsers) GetUserForUpdateByEmail(
+	_ context.Context,
+	_ string,
+) (domain.User, error) {
+	u.getForUpdateByEmailCalls++
+	return u.user, u.err
+}
+
+func (u *fakeDeliveryUsers) GetPasswordUpdatedAt(_ context.Context, _ uuid.UUID) (time.Time, error) {
+	return u.user.UpdatedAt, u.err
+}
+
+type fakeDeliveryTokens struct {
+	created   []domain.AccountToken
+	createErr error
+	token     domain.AccountToken
+	getErr    error
+}
+
+func (d *fakeDeliveryTokens) CreateAccountToken(_ context.Context, token domain.AccountToken) error {
+	d.created = append(d.created, token)
+	return d.createErr
+}
+
+func (d *fakeDeliveryTokens) GetAccountToken(
+	_ context.Context,
+	_ [32]byte,
+) (domain.AccountToken, error) {
+	return d.token, d.getErr
+}
+
+type fakeSender struct {
+	err    error
+	sent   []email.Mail
+	onSend func(context.Context, email.Mail)
+}
+
+func (s *fakeSender) Send(ctx context.Context, mail email.Mail) error {
+	s.sent = append(s.sent, mail)
+	if s.onSend != nil {
+		s.onSend(ctx, mail)
+	}
+	return s.err
+}
+
 type deliveryFixture struct {
 	delivery *email.Delivery
-	queue    *mocks.MockMailQueue
-	users    *mocks.MockDeliveryUsers
-	tokens   *mocks.MockDeliveryTokens
-	sender   *mocks.MockSender
+	cipher   *email.Cipher
+	queue    *fakeMailQueue
+	users    *fakeDeliveryUsers
+	tokens   *fakeDeliveryTokens
+	sender   *fakeSender
 	user     domain.User
 	job      email.MailJob
 }
@@ -50,29 +145,53 @@ func newNoticeDelivery(t *testing.T) deliveryFixture {
 	now := time.Now().UTC()
 	user, err := domain.NewUser("user@example.com", now)
 	require.NoError(t, err)
-	payload, err := json.Marshal(map[string]string{"Email": user.Email, "Purpose": "password_changed"})
+	cipher, err := email.NewCipher([]byte("unit-delivery-encryption-key-at-least-32-bytes"))
 	require.NoError(t, err)
-	f := deliveryFixture{
-		queue: mocks.NewMockMailQueue(t), users: mocks.NewMockDeliveryUsers(t),
-		tokens: mocks.NewMockDeliveryTokens(t), sender: mocks.NewMockSender(t), user: user,
-		job: email.MailJob{
-			ID: uuid.NewV7(), EncryptedPayload: payload, CreatedAt: now,
-			ExpiresAt: now.Add(time.Hour), LeaseToken: uuid.NewV7(), Attempts: 1,
-		},
+	plain, err := json.Marshal(map[string]string{"Email": user.Email, "Purpose": "password_changed"})
+	require.NoError(t, err)
+	encrypted, err := cipher.Seal(plain)
+	require.NoError(t, err)
+	job := email.MailJob{
+		ID:               uuid.NewV7(),
+		EncryptedPayload: encrypted,
+		CreatedAt:        now,
+		ExpiresAt:        now.Add(time.Hour),
+		LeaseToken:       uuid.NewV7(),
+		Attempts:         1,
 	}
-	f.delivery, err = email.NewDelivery(f.queue, f.users, f.tokens, directMailTransaction{}, plaintextPayload{}, f.sender, "https://relay.example")
+	f := deliveryFixture{
+		cipher: cipher,
+		queue:  &fakeMailQueue{job: job},
+		users:  &fakeDeliveryUsers{user: user},
+		tokens: &fakeDeliveryTokens{},
+		sender: &fakeSender{},
+		user:   user,
+		job:    job,
+	}
+	f.delivery, err = email.NewDelivery(
+		f.queue,
+		f.users,
+		f.tokens,
+		directMailTransaction{},
+		cipher,
+		f.sender,
+		"https://relay.example",
+	)
 	require.NoError(t, err)
 	return f
 }
 
-func (f deliveryFixture) expectNotice(t *testing.T, sendErr error) {
+func (f deliveryFixture) assertNoticeSent(t *testing.T) {
 	t.Helper()
-	f.users.EXPECT().GetByEmail(t.Context(), f.user.Email).Return(f.user, nil).Once()
-	f.sender.EXPECT().Send(t.Context(), mock.MatchedBy(func(mail email.Mail) bool {
-		return mail.ID == f.job.ID && mail.CreatedAt.Equal(f.job.CreatedAt) &&
-			mail.To == f.user.Email && mail.Subject == "Your Relay password was changed" &&
-			strings.Contains(mail.Body, "All existing sessions were revoked") && !strings.Contains(mail.Body, "#token=")
-	})).Return(sendErr).Once()
+	require.Equal(t, 1, f.users.getByEmailCalls)
+	require.Len(t, f.sender.sent, 1)
+	mail := f.sender.sent[0]
+	require.Equal(t, f.job.ID, mail.ID)
+	require.True(t, mail.CreatedAt.Equal(f.job.CreatedAt))
+	require.Equal(t, f.user.Email, mail.To)
+	require.Equal(t, "Your Relay password was changed", mail.Subject)
+	require.Contains(t, mail.Body, "All existing sessions were revoked")
+	require.NotContains(t, mail.Body, "#token=")
 }
 
 func TestDeliverOne(t *testing.T) {
@@ -104,23 +223,28 @@ func TestDeliverOne(t *testing.T) {
 					f.job.Attempts = tt.attempts
 				}
 				if tt.badPayload {
-					f.job.EncryptedPayload = []byte("invalid JSON")
-				} else {
-					f.expectNotice(t, tt.sendErr)
+					f.job.EncryptedPayload = []byte("invalid ciphertext")
 				}
+				f.queue.job = f.job
+				f.sender.err = tt.sendErr
 				now := time.Now().UTC()
-				f.queue.EXPECT().Claim(t.Context(), now).Return(f.job, nil).Once()
-				if tt.retryAfter != 0 {
-					f.queue.EXPECT().Retry(t.Context(), f.job, now.Add(tt.retryAfter)).Return(nil).Once()
-				} else {
-					f.queue.EXPECT().Delete(t.Context(), f.job).Return(nil).Once()
-				}
 				worked, err := f.delivery.DeliverOne(t.Context())
 				require.True(t, worked)
+				require.Equal(t, []time.Time{now}, f.queue.claimedAt)
 				if tt.badPayload {
 					require.ErrorIs(t, err, email.ErrInvalidMailJob)
+					require.Empty(t, f.sender.sent)
 				} else {
 					require.ErrorIs(t, err, tt.sendErr)
+					f.assertNoticeSent(t)
+				}
+				if tt.retryAfter != 0 {
+					require.Empty(t, f.queue.deleted)
+					require.Equal(t, []email.MailJob{f.job}, f.queue.retriedJobs)
+					require.Equal(t, []time.Time{now.Add(tt.retryAfter)}, f.queue.retriedAt)
+				} else {
+					require.Empty(t, f.queue.retriedJobs)
+					require.Equal(t, []email.MailJob{f.job}, f.queue.deleted)
 				}
 			})
 		})
@@ -145,18 +269,23 @@ func TestDeliveryQueueErrors(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newNoticeDelivery(t)
 				now := time.Now().UTC()
-				f.queue.EXPECT().Claim(t.Context(), now).Return(f.job, nil).Once()
-				f.expectNotice(t, tt.sendErr)
+				f.sender.err = tt.sendErr
 				if tt.retry {
-					f.queue.EXPECT().Retry(t.Context(), f.job, now.Add(time.Second)).Return(storageErr).Once()
+					f.queue.retryErr = storageErr
 				} else {
-					f.queue.EXPECT().Delete(t.Context(), f.job).Return(storageErr).Once()
+					f.queue.deleteErr = storageErr
 				}
 				worked, err := f.delivery.DeliverOne(t.Context())
 				require.True(t, worked)
 				require.ErrorIs(t, err, storageErr)
 				if tt.sendErr != nil {
 					require.ErrorIs(t, err, tt.sendErr)
+				}
+				f.assertNoticeSent(t)
+				if tt.retry {
+					require.Equal(t, []time.Time{now.Add(time.Second)}, f.queue.retriedAt)
+				} else {
+					require.Equal(t, []email.MailJob{f.job}, f.queue.deleted)
 				}
 			})
 		})
@@ -176,10 +305,11 @@ func TestDeliveryClaimFailureDoesNotSend(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newNoticeDelivery(t)
-				f.queue.EXPECT().Claim(t.Context(), time.Now().UTC()).Return(email.MailJob{}, tt.claimErr).Once()
+				f.queue.claimErr = tt.claimErr
 				worked, err := f.delivery.DeliverOne(t.Context())
 				require.False(t, worked)
 				require.ErrorIs(t, err, tt.wantErr)
+				require.Empty(t, f.sender.sent)
 			})
 		})
 	}
@@ -188,26 +318,35 @@ func TestDeliveryClaimFailureDoesNotSend(t *testing.T) {
 func TestDeliveryPreparationRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newNoticeDelivery(t)
-		raw, err := secret.Generate()
+		raw, hash, err := secret.NewPair()
 		require.NoError(t, err)
-		hash, err := secret.Digest(raw)
+		plain, err := json.Marshal(map[string]string{
+			"Email":   f.user.Email,
+			"Purpose": string(domain.VerifyEmail),
+			"Token":   raw,
+		})
 		require.NoError(t, err)
-		f.job.EncryptedPayload, err = json.Marshal(map[string]string{"Email": f.user.Email, "Purpose": string(domain.VerifyEmail), "Token": raw})
+		f.job.EncryptedPayload, err = f.cipher.Seal(plain)
 		require.NoError(t, err)
+		f.queue.job = f.job
 		failure := errors.New("mark prepared failed")
+		f.queue.prepareErr = failure
 		now := time.Now().UTC()
-		f.queue.EXPECT().Claim(t.Context(), now).Return(f.job, nil).Once()
-		f.users.EXPECT().GetByEmail(t.Context(), f.user.Email).Return(f.user, nil).Once()
-		f.users.EXPECT().GetForUpdate(t.Context(), f.user.ID).Return(f.user, nil).Once()
-		f.tokens.EXPECT().Create(t.Context(), domain.AccountToken{
-			Hash: hash, UserID: f.user.ID,
-			Purpose: domain.VerifyEmail, CreatedAt: f.job.CreatedAt, ExpiresAt: f.job.ExpiresAt,
-		}).Return(nil).Once()
-		f.queue.EXPECT().MarkPrepared(t.Context(), f.job, f.user).Return(failure).Once()
-		f.queue.EXPECT().Retry(t.Context(), f.job, now.Add(time.Second)).Return(nil).Once()
 		worked, err := f.delivery.DeliverOne(t.Context())
 		require.True(t, worked)
 		require.ErrorIs(t, err, failure)
+		require.Equal(t, 0, f.users.getByEmailCalls)
+		require.Equal(t, 1, f.users.getForUpdateByEmailCalls)
+		require.Equal(t, []domain.AccountToken{{
+			Hash:      hash,
+			UserID:    f.user.ID,
+			Purpose:   domain.VerifyEmail,
+			CreatedAt: f.job.CreatedAt,
+			ExpiresAt: f.job.ExpiresAt,
+		}}, f.tokens.created)
+		require.Equal(t, []domain.User{f.user}, f.queue.prepared)
+		require.Equal(t, []email.MailJob{f.job}, f.queue.retriedJobs)
+		require.Equal(t, []time.Time{now.Add(time.Second)}, f.queue.retriedAt)
 	})
 }
 
@@ -216,12 +355,12 @@ func TestDeliveryCancellation(t *testing.T) {
 		f := newNoticeDelivery(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		f.queue.EXPECT().Claim(ctx, time.Now().UTC()).Return(f.job, nil).Once()
-		f.users.EXPECT().GetByEmail(ctx, f.user.Email).Return(f.user, nil).Once()
-		f.sender.EXPECT().Send(ctx, mock.Anything).Run(func(context.Context, email.Mail) { cancel() }).Return(context.Canceled).Once()
+		f.sender.err = context.Canceled
+		f.sender.onSend = func(context.Context, email.Mail) { cancel() }
 		worked, err := f.delivery.DeliverOne(ctx)
 		require.True(t, worked)
 		require.ErrorIs(t, err, context.Canceled)
-		// No Delete/Retry expectation: the interrupted worker must preserve the lease.
+		require.Empty(t, f.queue.deleted)
+		require.Empty(t, f.queue.retriedJobs)
 	})
 }

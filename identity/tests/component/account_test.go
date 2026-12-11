@@ -491,10 +491,15 @@ func TestAccountClockRollback(t *testing.T) {
 				}
 			}
 			raw := f.deliverToken(t, address)
-			// Existing timestamps are ahead of the current clock, as after a clock rollback.
 			createdAt := time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
 			updatedAt := createdAt.Add(time.Minute)
-			if _, err := f.pool.Exec(t.Context(), `UPDATE identity.users SET created_at=$2, updated_at=$3 WHERE id=$1`, id, createdAt, updatedAt); err != nil {
+			if _, err := f.pool.Exec(
+				t.Context(),
+				`UPDATE identity.users SET created_at=$2, updated_at=$3 WHERE id=$1`,
+				id,
+				createdAt,
+				updatedAt,
+			); err != nil {
 				t.Fatal(err)
 			}
 			path := "/api/v1/auth/email/verification"
@@ -508,11 +513,20 @@ func TestAccountClockRollback(t *testing.T) {
 				t.Fatalf("account action status=%d", status)
 			}
 			var storedCreated, storedUpdated, verifiedAt time.Time
-			if err := f.pool.QueryRow(t.Context(), `SELECT created_at, updated_at, email_verified_at FROM identity.users WHERE id=$1`, id).Scan(&storedCreated, &storedUpdated, &verifiedAt); err != nil {
+			if err := f.pool.QueryRow(
+				t.Context(),
+				`SELECT created_at, updated_at, email_verified_at FROM identity.users WHERE id=$1`,
+				id,
+			).Scan(&storedCreated, &storedUpdated, &verifiedAt); err != nil {
 				t.Fatal(err)
 			}
 			if !storedCreated.Equal(createdAt) || !storedUpdated.Equal(updatedAt) || !verifiedAt.Equal(updatedAt) {
-				t.Fatalf("timestamps moved backwards: created=%s updated=%s verified=%s", storedCreated, storedUpdated, verifiedAt)
+				t.Fatalf(
+					"timestamps moved backwards: created=%s updated=%s verified=%s",
+					storedCreated,
+					storedUpdated,
+					verifiedAt,
+				)
 			}
 			status, _, _ = f.accountPost(t, path, payload)
 			if status != http.StatusBadRequest {

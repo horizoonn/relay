@@ -32,11 +32,14 @@ func (l *loginLimiter) Allow(
 }
 
 type loginUsers struct {
-	UserRepository
+	Repository
 	called bool
 }
 
-func (u *loginUsers) GetByEmailWithPasswordHash(context.Context, string) (domain.User, string, error) {
+func (u *loginUsers) GetUserByEmailWithPasswordHash(
+	context.Context,
+	string,
+) (domain.User, string, error) {
 	u.called = true
 	return domain.User{}, "", errors.New("unexpected database access")
 }
@@ -79,13 +82,12 @@ func TestLoginAdmission(t *testing.T) {
 			}
 			users := &loginUsers{}
 			s := &Service{
-				users:   users,
+				repo:    users,
 				limiter: limiter,
 			}
 			_, err := s.Login(t.Context(), tc.email, "some input")
 			if tc.limitErr != nil && tc.expected == nil {
-				var exceeded *ratelimit.ExceededError
-				if !errors.As(err, &exceeded) {
+				if _, ok := errors.AsType[*ratelimit.ExceededError](err); !ok {
 					t.Fatal(err)
 				}
 			} else if !errors.Is(err, tc.expected) {

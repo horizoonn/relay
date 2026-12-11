@@ -20,8 +20,7 @@ import (
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	"github.com/horizoonn/relay/identity/internal/secret"
 	"github.com/horizoonn/relay/identity/internal/usecase/auth"
 )
@@ -43,8 +42,7 @@ func authService(t *testing.T, pool *pgxpool.Pool) (*auth.Service, *accessjwt.Ve
 	tx := postgres.NewTxManager(pool)
 	service, err := auth.NewService(
 		t.Context(),
-		userrepo.NewRepository(tx.Executor, 5*time.Second),
-		sessionrepo.NewRepository(tx.Executor, 5*time.Second),
+		identitypg.NewRepository(tx.Executor, 5*time.Second),
 		tx,
 		issuer,
 		testPasswordHasher(t),
@@ -186,10 +184,15 @@ func TestSigningFailureDoesNotCreateSession(t *testing.T) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
 	failure := errors.New("signing failed")
-	service, err := auth.NewService(t.Context(), userrepo.NewRepository(tx.Executor, time.Second),
-		sessionrepo.NewRepository(tx.Executor, time.Second), tx, failedIssuer{
-			failure,
-		}, testPasswordHasher(t), unlimitedLimiter{}, discardVerification{})
+	service, err := auth.NewService(
+		t.Context(),
+		identitypg.NewRepository(tx.Executor, time.Second),
+		tx,
+		failedIssuer{failure},
+		testPasswordHasher(t),
+		unlimitedLimiter{},
+		discardVerification{},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,18 +219,21 @@ func TestSigningFailureDoesNotCreateSession(t *testing.T) {
 }
 
 type pausedUsers struct {
-	*userrepo.Repository
+	*identitypg.Repository
 	entered chan struct{}
 	resume  chan struct{}
 }
 
-func (r *pausedUsers) GetForUpdate(ctx context.Context, id uuid.UUID) (domain.User, error) {
+func (r *pausedUsers) GetUserWithPasswordForUpdate(
+	ctx context.Context,
+	id uuid.UUID,
+) (domain.User, string, error) {
 	close(r.entered)
 	select {
 	case <-r.resume:
-		return r.Repository.GetForUpdate(ctx, id)
+		return r.Repository.GetUserWithPasswordForUpdate(ctx, id)
 	case <-ctx.Done():
-		return domain.User{}, ctx.Err()
+		return domain.User{}, "", ctx.Err()
 	}
 }
 
@@ -237,9 +243,9 @@ func TestLoginRechecksAccountAndCredential(t *testing.T) {
 			pool, ctx := testPool(t)
 			tx := postgres.NewTxManager(pool)
 			users := &pausedUsers{
-				userrepo.NewRepository(tx.Executor, 5*time.Second),
-				make(chan struct{}),
-				make(chan struct{}),
+				Repository: identitypg.NewRepository(tx.Executor, 5*time.Second),
+				entered:    make(chan struct{}),
+				resume:     make(chan struct{}),
 			}
 			_, private, err := ed25519.GenerateKey(nil)
 			if err != nil {
@@ -252,7 +258,6 @@ func TestLoginRechecksAccountAndCredential(t *testing.T) {
 			service, err := auth.NewService(
 				t.Context(),
 				users,
-				sessionrepo.NewRepository(tx.Executor, 5*time.Second),
 				tx,
 				issuer,
 				testPasswordHasher(t),
@@ -285,7 +290,12 @@ func TestLoginRechecksAccountAndCredential(t *testing.T) {
 				var hash string
 				hash, err = password.Hash("another sufficiently long password")
 				if err == nil {
-					_, err = pool.Exec(ctx, `UPDATE identity.password_credentials SET password_hash = $2 WHERE user_id = $1`, id, hash)
+					_, err = pool.Exec(
+						ctx,
+						`UPDATE identity.password_credentials SET password_hash = $2 WHERE user_id = $1`,
+						id,
+						hash,
+					)
 				}
 			}
 			close(users.resume)
@@ -344,10 +354,15 @@ func TestLoginRehashesPasswordAtomically(t *testing.T) {
 			failure := errors.New("signing unavailable")
 			if fail {
 				tx := postgres.NewTxManager(pool)
-				service, err = auth.NewService(t.Context(), userrepo.NewRepository(tx.Executor, time.Second),
-					sessionrepo.NewRepository(tx.Executor, time.Second), tx, failedIssuer{
-						failure,
-					}, testPasswordHasher(t), unlimitedLimiter{}, discardVerification{})
+				service, err = auth.NewService(
+					t.Context(),
+					identitypg.NewRepository(tx.Executor, time.Second),
+					tx,
+					failedIssuer{failure},
+					testPasswordHasher(t),
+					unlimitedLimiter{},
+					discardVerification{},
+				)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -391,7 +406,10 @@ type abortAfterCallback struct {
 	err error
 }
 
-func (tx abortAfterCallback) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
+func (tx abortAfterCallback) WithinTransaction(
+	ctx context.Context,
+	fn func(context.Context) error,
+) error {
 	return tx.TxManager.WithinTransaction(ctx, func(ctx context.Context) error {
 		if err := fn(ctx); err != nil {
 			return err
@@ -412,11 +430,15 @@ func TestLoginTransactionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := errors.New("transaction aborted after callback")
-	service, err := auth.NewService(t.Context(), userrepo.NewRepository(tx.Executor, time.Second),
-		sessionrepo.NewRepository(tx.Executor, time.Second), abortAfterCallback{
-			tx,
-			failure,
-		}, issuer, testPasswordHasher(t), unlimitedLimiter{}, discardVerification{})
+	service, err := auth.NewService(
+		t.Context(),
+		identitypg.NewRepository(tx.Executor, time.Second),
+		abortAfterCallback{tx, failure},
+		issuer,
+		testPasswordHasher(t),
+		unlimitedLimiter{},
+		discardVerification{},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

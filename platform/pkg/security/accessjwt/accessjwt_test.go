@@ -63,13 +63,11 @@ func TestVerifierRejectsWrongTokenOrClaims(t *testing.T) {
 	}
 	verifier.now = func() time.Time { return now }
 	base := claims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "relay-identity",
-			Subject:   uuid.NewV7().String(),
-			Audience:  jwt.ClaimStrings{"relay-api"},
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(5 * time.Minute)),
-		},
+		Issuer:    "relay-identity",
+		Subject:   uuid.NewV7().String(),
+		Audience:  jwt.ClaimStrings{"relay-api"},
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(5 * time.Minute)),
 		SessionID: uuid.NewV7().String(),
 		CSRFHash:  base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
 	}

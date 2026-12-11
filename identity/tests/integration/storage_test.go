@@ -17,8 +17,7 @@ import (
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
-	sessionrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/session"
-	userrepo "github.com/horizoonn/relay/identity/internal/repository/postgres/user"
+	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	"github.com/horizoonn/relay/identity/internal/secret"
 )
 
@@ -68,7 +67,7 @@ func digest(t *testing.T) [32]byte {
 func TestConcurrentRegistration(t *testing.T) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
-	users := userrepo.NewRepository(tx.Executor, 15*time.Second)
+	repo := identitypg.NewRepository(tx.Executor, 15*time.Second)
 	email := uuid.NewV7().String() + "@example.com"
 	first, err := domain.NewUser(email, time.Now().UTC())
 	if err != nil {
@@ -84,10 +83,15 @@ func TestConcurrentRegistration(t *testing.T) {
 	heldPID, waitingPID := make(chan uint32, 1), make(chan uint32, 1)
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	held := heldTransaction{TxManager: tx, reached: reached, backendPID: heldPID, release: release}
+	held := heldTransaction{
+		TxManager:  tx,
+		reached:    reached,
+		backendPID: heldPID,
+		release:    release,
+	}
 	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
 	go func() {
-		firstDone <- held.WithinTransaction(ctx, func(ctx context.Context) error { return users.Create(ctx, first, "test-phc") })
+		firstDone <- held.WithinTransaction(ctx, func(ctx context.Context) error { return repo.CreateUser(ctx, first, "test-phc") })
 	}()
 	select {
 	case <-reached:
@@ -99,7 +103,7 @@ func TestConcurrentRegistration(t *testing.T) {
 	go func() {
 		secondDone <- tx.WithinTransaction(ctx, func(ctx context.Context) error {
 			waitingPID <- tx.Executor(ctx).(pgx.Tx).Conn().PgConn().PID()
-			return users.Create(ctx, second, "test-phc")
+			return repo.CreateUser(ctx, second, "test-phc")
 		})
 	}()
 	var pid uint32
@@ -116,14 +120,14 @@ func TestConcurrentRegistration(t *testing.T) {
 	if secondErr := <-secondDone; !errors.Is(secondErr, domain.ErrEmailAlreadyRegistered) {
 		t.Fatalf("duplicate email error=%v", secondErr)
 	}
-	user, hash, err := users.GetByEmailWithPasswordHash(ctx, email)
+	user, hash, err := repo.GetUserByEmailWithPasswordHash(ctx, email)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if user.ID != first.ID || hash != "test-phc" {
 		t.Fatal("duplicate registration replaced the committed account")
 	}
-	if _, err := users.Get(ctx, second.ID); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := repo.GetUserByID(ctx, second.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("losing registration left an account: %v", err)
 	}
 }
@@ -131,15 +135,14 @@ func TestConcurrentRegistration(t *testing.T) {
 func TestCreateSessionStoresRefreshCredential(t *testing.T) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
-	users := userrepo.NewRepository(tx.Executor, 5*time.Second)
-	sessions := sessionrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	user, err := domain.NewUser(uuid.NewV7().String()+"@example.com", now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cleanupUser(t, pool, user.ID)
-	if err = users.Create(ctx, user, "test-phc"); err != nil {
+	if err = repo.CreateUser(ctx, user, "test-phc"); err != nil {
 		t.Fatal(err)
 	}
 	session, err := domain.NewSession(user.ID, digest(t), now, now.Add(time.Hour))
@@ -147,26 +150,26 @@ func TestCreateSessionStoresRefreshCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	refresh := digest(t)
-	if err = sessions.Create(ctx, session, refresh); err != nil {
+	if err = repo.CreateSession(ctx, session, refresh); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := sessions.Get(ctx, user.ID, session.ID)
+	stored, err := repo.GetSession(ctx, user.ID, session.ID)
 	if err != nil || !stored.Active(now) || stored.CSRFHash != session.CSRFHash {
 		t.Fatalf("session roundtrip: %v", err)
 	}
-	if _, err = sessions.Get(ctx, uuid.NewV7(), session.ID); !errors.Is(err, domain.ErrNotFound) {
+	if _, err = repo.GetSession(ctx, uuid.NewV7(), session.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal("foreign session returned")
 	}
-	if err = sessions.Revoke(ctx, uuid.NewV7(), session.ID, now); !errors.Is(err, domain.ErrNotFound) {
+	if err = repo.RevokeSession(ctx, uuid.NewV7(), session.ID, now); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal("foreign session revoked")
 	}
-	if err = sessions.Revoke(ctx, user.ID, session.ID, now); err != nil {
+	if err = repo.RevokeSession(ctx, user.ID, session.ID, now); err != nil {
 		t.Fatal(err)
 	}
-	if err = sessions.Revoke(ctx, user.ID, session.ID, now.Add(time.Minute)); err != nil {
+	if err = repo.RevokeSession(ctx, user.ID, session.ID, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	stored, err = sessions.Get(ctx, user.ID, session.ID)
+	stored, err = repo.GetSession(ctx, user.ID, session.ID)
 	if err != nil || stored.Active(now) || stored.RevokedAt == nil || !stored.RevokedAt.Equal(now) {
 		t.Fatal("revocation is not idempotent")
 	}
@@ -175,10 +178,10 @@ func TestCreateSessionStoresRefreshCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sessions.Create(ctx, second, refresh); err == nil {
+	if err := repo.CreateSession(ctx, second, refresh); err == nil {
 		t.Fatal("duplicate refresh accepted")
 	}
-	if _, err := sessions.Get(ctx, user.ID, second.ID); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := repo.GetSession(ctx, user.ID, second.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal("failed refresh insertion left a session")
 	}
 }
@@ -186,7 +189,7 @@ func TestCreateSessionStoresRefreshCredential(t *testing.T) {
 func TestRegistrationTransactionRollback(t *testing.T) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
-	users := userrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
 	user, err := domain.NewUser(uuid.NewV7().String()+"@example.com", time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +197,7 @@ func TestRegistrationTransactionRollback(t *testing.T) {
 	cleanupUser(t, pool, user.ID)
 	abort := errors.New("abort registration")
 	err = tx.WithinTransaction(ctx, func(ctx context.Context) error {
-		if createErr := users.Create(ctx, user, "test-phc"); createErr != nil {
+		if createErr := repo.CreateUser(ctx, user, "test-phc"); createErr != nil {
 			return createErr
 		}
 		return abort
@@ -202,7 +205,7 @@ func TestRegistrationTransactionRollback(t *testing.T) {
 	if !errors.Is(err, abort) {
 		t.Fatal(err)
 	}
-	if _, _, err = users.GetByEmailWithPasswordHash(ctx, user.Email); !errors.Is(err, domain.ErrNotFound) {
+	if _, _, err = repo.GetUserByEmailWithPasswordHash(ctx, user.Email); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal("rolled-back user was persisted")
 	}
 }
@@ -210,13 +213,13 @@ func TestRegistrationTransactionRollback(t *testing.T) {
 func TestStorageConstraints(t *testing.T) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
-	users := userrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
 	user, err := domain.NewUser(uuid.NewV7().String()+"@example.com", time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
 	cleanupUser(t, pool, user.ID)
-	if err := users.Create(ctx, user, "test-phc"); err != nil {
+	if err := repo.CreateUser(ctx, user, "test-phc"); err != nil {
 		t.Fatal(err)
 	}
 	const insertSession = `
@@ -268,8 +271,8 @@ func (discardVerification) QueueVerification(context.Context, string) error { re
 func verifyTestUser(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) {
 	t.Helper()
 	tx := postgres.NewTxManager(pool)
-	users := userrepo.NewRepository(tx.Executor, 5*time.Second)
-	if err := users.VerifyEmail(t.Context(), id, time.Now()); err != nil {
+	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
+	if err := repo.VerifyUserEmail(t.Context(), id, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

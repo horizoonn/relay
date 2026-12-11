@@ -24,6 +24,8 @@ jobs:
 
       - name: Set up Task
         uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run unit tests
         run: task test:race
@@ -39,6 +41,8 @@ jobs:
 
       - name: Set up Task
         uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Validate and test Compose stack
         run: task test:infra
@@ -60,6 +64,8 @@ jobs:
 
       - name: Set up Task
         uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run Content and Identity integration and component tests
         run: task test:db

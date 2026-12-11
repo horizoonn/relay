@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/horizoonn/relay/platform/pkg/logger"
 	platformredis "github.com/horizoonn/relay/platform/pkg/redis"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
@@ -20,15 +19,14 @@ func newRedisLimiter(
 	policies config.RateLimitConfig,
 	log *zap.Logger,
 ) (*redis.Client, *identitylimit.Limiter, error) {
-	client, err := platformredis.NewClient(cfg)
+	client, err := platformredis.ConnectAndPing(
+		ctx,
+		cfg,
+		log,
+		"Redis startup ping failed; sensitive operations require Redis",
+	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create Redis client: %w", err)
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	pingErr := client.Ping(pingCtx).Err()
-	cancel()
-	if pingErr != nil {
-		log.Warn("Redis startup ping failed; sensitive operations require Redis", logger.ErrorFields(pingErr)...)
+		return nil, nil, err
 	}
 	rules, err := policies.Rules()
 	if err != nil {

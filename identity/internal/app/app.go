@@ -6,31 +6,37 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/horizoonn/relay/platform/pkg/httpmetrics"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
 
 type App struct {
+	metricsAddress    string
+	metricsHandler    http.Handler
 	log               *zap.Logger
 	server            *http.Server
 	pool              *pgxpool.Pool
 	redis             *redis.Client
-	sessions          sessionCleaner
-	tokens            sessionCleaner
+	sessions          expiredCleaner
+	tokens            expiredCleaner
 	email             emailDelivery
 	emailWorkers      int
 	shutdownTimeout   time.Duration
 	acceptingRequests atomic.Bool
-	listenAddress     atomic.Value
+	listenAddress     atomic.Pointer[string]
 }
 
 func (a *App) HTTPAddress() string {
-	address, _ := a.listenAddress.Load().(string)
-	return address
+	if address := a.listenAddress.Load(); address != nil {
+		return *address
+	}
+	return ""
 }
 
 func (a *App) Run(ctx context.Context) (runErr error) {
@@ -47,34 +53,33 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 	if err != nil {
 		return fmt.Errorf("listen HTTP: %w", err)
 	}
-	a.listenAddress.Store(listener.Addr().String())
+	defer func() { _ = listener.Close() }()
+	stopMetrics, err := httpmetrics.Start(ctx, a.metricsAddress, a.metricsHandler, a.log)
+	if err != nil {
+		return err
+	}
+	defer stopMetrics()
+	bound := listener.Addr().String()
+	a.listenAddress.Store(&bound)
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- a.server.Serve(listener)
 	}()
+	workerCtx, stopWorkers := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer func() {
+		stopWorkers()
+		workers.Wait()
+	}()
 	if a.sessions != nil {
-		cleanupCtx, stopCleanup := context.WithCancel(ctx)
-		cleanupDone := make(chan struct{})
-		go func() {
-			defer close(cleanupDone)
-			a.runSessionCleanup(cleanupCtx)
-		}()
-		defer func() {
-			stopCleanup()
-			<-cleanupDone
-		}()
+		workers.Go(func() {
+			a.runSessionCleanup(workerCtx)
+		})
 	}
 	if a.email != nil {
-		emailCtx, stopEmail := context.WithCancel(ctx)
-		emailDone := make(chan struct{})
-		go func() {
-			defer close(emailDone)
-			a.runEmailDelivery(emailCtx)
-		}()
-		defer func() {
-			stopEmail()
-			<-emailDone
-		}()
+		workers.Go(func() {
+			a.runEmailDelivery(workerCtx)
+		})
 	}
 	a.acceptingRequests.Store(true)
 	a.log.Info("Identity HTTP server started", zap.String("address", listener.Addr().String()))

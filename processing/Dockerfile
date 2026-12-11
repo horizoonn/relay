@@ -1,4 +1,4 @@
-FROM golang:1.27.0-trixie AS goose-builder
+FROM golang:1.27.5-trixie AS goose-builder
 
 ARG GOOSE_VERSION=v3.27.3
 RUN CGO_ENABLED=0 GOBIN=/out \
@@ -22,7 +22,7 @@ ENV GOOSE_MIGRATION_DIR=/migrations \
     GOOSE_TABLE=goose.goose_db_version
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/run-migrations"]
 
-FROM golang:1.27.0-trixie AS app-builder
+FROM golang:1.27.5-trixie AS app-builder
 
 WORKDIR /src
 

@@ -7,19 +7,10 @@ import (
 
 	wireuuid "github.com/google/uuid"
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
-	identityapi "github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
 
 	"github.com/horizoonn/relay/identity/internal/usecase/session"
 )
-
-func accessFromContext(ctx context.Context) (accessjwt.Access, error) {
-	access, ok := ctx.Value(accessKey{}).(accessjwt.Access)
-	if !ok {
-		return accessjwt.Access{}, session.ErrUnauthenticated
-	}
-	return access, nil
-}
 
 func (h *Handler) ListSessions(
 	ctx context.Context,

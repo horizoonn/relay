@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
-	identityapi "github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
+	"github.com/horizoonn/relay/shared/pkg/openapi/identity/v1"
 )
 
 const maxJSONBodyBytes = 4 << 10
@@ -21,9 +21,13 @@ func requestMiddleware(next http.Handler) http.Handler {
 	return httpmiddleware.RequestIDs(httpmiddleware.PrivateResponses(limited))
 }
 
-func (h *Handler) browserRequests(next http.Handler, allowedOrigin string) http.Handler {
+func (h *Handler) browserRequests(
+	server *identityapi.Server,
+	next http.Handler,
+	allowedOrigin string,
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if problem := validateBrowserOperation(r, allowedOrigin); problem != nil {
+		if problem := validateBrowserOperation(server, r, allowedOrigin); problem != nil {
 			h.writeProblem(w, problem)
 			return
 		}
@@ -31,8 +35,12 @@ func (h *Handler) browserRequests(next http.Handler, allowedOrigin string) http.
 	})
 }
 
-func validateBrowserOperation(r *http.Request, origin string) *identityapi.ProblemStatusCodeWithHeaders {
-	switch policyFor(r).browser {
+func validateBrowserOperation(
+	server *identityapi.Server,
+	r *http.Request,
+	origin string,
+) *identityapi.ProblemStatusCodeWithHeaders {
+	switch requestPolicy(server, r).browser {
 	case browserJSON:
 		return validateBrowserRequest(r, origin)
 	case browserSession:
@@ -49,7 +57,10 @@ func validateBrowserOperation(r *http.Request, origin string) *identityapi.Probl
 	return nil
 }
 
-func validateSessionMutation(r *http.Request, origin string) *identityapi.ProblemStatusCodeWithHeaders {
+func validateSessionMutation(
+	r *http.Request,
+	origin string,
+) *identityapi.ProblemStatusCodeWithHeaders {
 	if problem := validateMutationRequest(r, origin); problem != nil {
 		return problem
 	}
@@ -64,14 +75,20 @@ func validateSessionMutation(r *http.Request, origin string) *identityapi.Proble
 	return validateCSRFCookies(r)
 }
 
-func validateManagementMutation(r *http.Request, origin string) *identityapi.ProblemStatusCodeWithHeaders {
+func validateManagementMutation(
+	r *http.Request,
+	origin string,
+) *identityapi.ProblemStatusCodeWithHeaders {
 	if problem := validateMutationRequest(r, origin); problem != nil {
 		return problem
 	}
 	return validateCSRFCookies(r)
 }
 
-func validateMutationRequest(r *http.Request, origin string) *identityapi.ProblemStatusCodeWithHeaders {
+func validateMutationRequest(
+	r *http.Request,
+	origin string,
+) *identityapi.ProblemStatusCodeWithHeaders {
 	if len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != origin {
 		return problemFor(r.Context(), http.StatusForbidden, identityapi.ProblemCodeFORBIDDEN,
 			"Forbidden", "Request origin is not allowed")
