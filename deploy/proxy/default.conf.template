@@ -31,6 +31,9 @@ server {
     ssl_certificate_key /etc/nginx/certs/server.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     server_tokens off;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
 
     if ($host != ${RELAY_SERVER_NAME}) {
         return 421;
@@ -52,6 +55,7 @@ server {
     location ~ ^/api/v1/auth(?:/|$) {
         set $identity_upstream identity-api:8080;
         proxy_pass http://$identity_upstream;
+        client_max_body_size 16k;
         proxy_read_timeout 30s;
     }
 

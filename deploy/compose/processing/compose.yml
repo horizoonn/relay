@@ -1,4 +1,42 @@
 services:
+  processing:
+    profiles: [processing]
+    build:
+      context: ../../..
+      dockerfile: processing/Dockerfile
+      target: runtime
+    env_file:
+      - ../../env/processing.env
+    environment:
+      PROCESSING_HTTP_ADDR: ":8081"
+      PROCESSING_DB_HOST: postgres
+      PROCESSING_DB_PORT: "5432"
+      PROCESSING_KAFKA_BROKERS: kafka:${KAFKA_INTERNAL_PORT}
+      PROCESSING_CONTENT_GRPC_ADDR: content:9090
+      # Runtime receives only the application role.
+      PROCESSING_MIGRATOR_USER: ""
+      PROCESSING_MIGRATOR_PASSWORD: ""
+    depends_on:
+      processing-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      content:
+        condition: service_healthy
+    cpus: 2
+    mem_limit: 512m
+    memswap_limit: 512m
+    stop_grace_period: 20s
+    healthcheck:
+      test: [CMD, /app/processing, health]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - relay-net
+
   processing-migrate:
     build:
       context: ../../..

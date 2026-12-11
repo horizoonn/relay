@@ -1,0 +1,25 @@
+# Explicit development overlay; the internal authenticated RPC uses plaintext
+# only inside the Compose network and has no host port mapping.
+services:
+  content:
+    environment:
+      CONTENT_PROCESSING_GRPC_ENABLED: "true"
+      CONTENT_PROCESSING_GRPC_ADDR: ":9090"
+      CONTENT_PROCESSING_GRPC_TOKEN: ${RELAY_PROCESSING_TOKEN:?Set RELAY_PROCESSING_TOKEN in deploy/env/core.env}
+      CONTENT_PROCESSING_GRPC_ALLOW_INSECURE: "true"
+      CONTENT_PROCESSING_GRPC_CERT_FILE: ""
+      CONTENT_PROCESSING_GRPC_KEY_FILE: ""
+      CONTENT_OUTBOX_ENABLED: "true"
+      CONTENT_KAFKA_BROKERS: kafka:${KAFKA_INTERNAL_PORT}
+      CONTENT_OUTBOX_REPUBLISH_ENABLED: "true"
+      CONTENT_PROCESSING_RETENTION_ENABLED: "true"
+
+  processing:
+    environment:
+      PROCESSING_WORKERS_ENABLED: "true"
+      PROCESSING_RECONCILIATION_ENABLED: "true"
+      PROCESSING_RETENTION_ENABLED: "true"
+      PROCESSING_CONTENT_GRPC_TOKEN: ${RELAY_PROCESSING_TOKEN:?Set RELAY_PROCESSING_TOKEN in deploy/env/core.env}
+      PROCESSING_CONTENT_GRPC_ALLOW_INSECURE: "true"
+      PROCESSING_CONTENT_GRPC_CA_FILE: ""
+      PROCESSING_CONTENT_GRPC_SERVER_NAME: ""

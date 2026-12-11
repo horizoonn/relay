@@ -8,11 +8,11 @@ services:
       - ../../env/content.env
     environment:
       CONTENT_HTTP_ADDR: ":8080"
+      CONTENT_METRICS_ADDR: ":9092"
       CONTENT_DB_HOST: postgres
       CONTENT_DB_PORT: "5432"
       CONTENT_REDIS_ADDR: redis:6379
       CONTENT_ALLOWED_ORIGIN: ${CONTENT_ALLOWED_ORIGIN:-https://localhost}
-      # Runtime never receives the migrator role credentials from env_file.
       CONTENT_MIGRATOR_USER: ""
       CONTENT_MIGRATOR_PASSWORD: ""
       CONTENT_ACCESS_PUBLIC_KEY_FILES: ${CONTENT_ACCESS_PUBLIC_KEY_FILES:-local-1=/run/keys/identity-public.pem}
@@ -23,8 +23,16 @@ services:
     depends_on:
       content-migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 2m5s
+    healthcheck:
+      test: [CMD, /app/content, health]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
     networks:
       - relay-net
       - rate-limit

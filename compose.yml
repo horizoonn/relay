@@ -7,3 +7,4 @@ include:
   - path: deploy/compose/proxy/compose.yml
   - path: deploy/compose/redis/compose.yml
   - path: deploy/compose/mail/compose.yml
+  - path: deploy/compose/monitoring/compose.yml
