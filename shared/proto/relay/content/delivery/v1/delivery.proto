@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package relay.content.delivery.v1;
+
+option go_package = "github.com/horizoonn/relay/shared/pkg/proto/relay/content/delivery/v1;deliveryv1";
+
+// ContentDeliveryService permits owner-scoped URL/Text reads by Delivery.
+service ContentDeliveryService {
+  rpc CheckItem(CheckItemRequest) returns (CheckItemResponse);
+  rpc GetItemStates(GetItemStatesRequest) returns (GetItemStatesResponse);
+  rpc GetItemsForOwner(GetItemsForOwnerRequest) returns (GetItemsForOwnerResponse);
+}
+
+message CheckItemRequest {
+  string owner_id = 1;
+  string item_id = 2;
+}
+
+message CheckItemResponse {}
+
+message GetItemsForOwnerRequest {
+  string owner_id = 1;
+  // One to 50 distinct identifiers. Omitted response entries are inaccessible.
+  repeated string item_ids = 2;
+}
+
+message GetItemsForOwnerResponse {
+  repeated ItemCard items = 1;
+}
+
+message ItemCard {
+  string item_id = 1;
+  string source_type = 2;
+  optional string display_title = 3;
+}
+
+message GetItemStatesRequest {
+  // One to 50 distinct identifiers. The response contains one state per requested Item.
+  repeated string item_ids = 1;
+}
+
+message GetItemStatesResponse {
+  repeated ItemState items = 1;
+}
+
+message ItemState {
+  string item_id = 1;
+  optional bool present = 2;
+}
