@@ -2,12 +2,12 @@ groups:
   - name: relay
     rules:
       - alert: RelayMetricsEndpointDown
-        expr: up{job=~"content|identity|processing"} == 0
+        expr: up{job=~"content|identity|processing|delivery"} == 0
         for: 2m
         annotations:
           summary: "Cannot scrape {{ $labels.job }} metrics"
       - alert: RelayMetricsSnapshotFailed
-        expr: '{__name__=~"relay_(content|processing)_snapshot_up"} == 0'
+        expr: '{__name__=~"relay_(content|processing|delivery)_snapshot_up"} == 0'
         for: 2m
         annotations:
           summary: "{{ $labels.job }} cannot read its metrics snapshot"

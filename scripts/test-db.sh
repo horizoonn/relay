@@ -6,10 +6,10 @@ SERVICE="${1:-all}"
 PUBLIC_FETCH="${2:-false}"
 
 case "$SERVICE" in
-  all) test_services="processing content identity" ;;
-  processing|content|identity) test_services="$SERVICE" ;;
+  all) test_services="processing content identity delivery" ;;
+  processing|content|identity|delivery) test_services="$SERVICE" ;;
   *)
-    echo "SERVICE must be all, processing, content or identity" >&2
+    echo "SERVICE must be all, processing, content, identity or delivery" >&2
     exit 1
     ;;
 esac
@@ -87,6 +87,7 @@ export RELAY_IDENTITY_TEST_SMTP_ADDR="127.0.0.1:$smtp_port"
 export RELAY_IDENTITY_TEST_MAILPIT_URL="http://127.0.0.1:$mail_port"
 export RELAY_CONTENT_TEST_KAFKA_BROKERS="127.0.0.1:$KAFKA_EXTERNAL_PORT"
 export RELAY_PROCESSING_TEST_KAFKA_BROKERS="$RELAY_CONTENT_TEST_KAFKA_BROKERS"
+export RELAY_DELIVERY_TEST_KAFKA_BROKERS="$RELAY_CONTENT_TEST_KAFKA_BROKERS"
 export PGHOST=127.0.0.1 PGPORT="$port"
 
 if [[ "$SERVICE" == all ]]; then
@@ -120,6 +121,10 @@ for service in $test_services; do
     content)
       export PGUSER="$CONTENT_APP_USER" PGPASSWORD="$CONTENT_APP_PASSWORD" PGDATABASE="$CONTENT_DB"
       export RELAY_CONTENT_TEST_DATABASE_URL="host=127.0.0.1 port=$port sslmode=disable"
+      ;;
+    delivery)
+      export PGUSER="$DELIVERY_APP_USER" PGPASSWORD="$DELIVERY_APP_PASSWORD" PGDATABASE="$DELIVERY_DB"
+      export RELAY_DELIVERY_TEST_DATABASE_URL="host=127.0.0.1 port=$port sslmode=disable"
       ;;
     identity)
       export PGUSER="$IDENTITY_APP_USER" PGPASSWORD="$IDENTITY_APP_PASSWORD" PGDATABASE="$IDENTITY_DB"
