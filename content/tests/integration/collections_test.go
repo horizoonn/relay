@@ -11,7 +11,7 @@ import (
 	"github.com/horizoonn/relay/platform/pkg/postgres"
 
 	"github.com/horizoonn/relay/content/internal/domain"
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
+	contentpg "github.com/horizoonn/relay/content/internal/repository/postgres"
 	"github.com/horizoonn/relay/content/internal/usecase/collection"
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
@@ -19,7 +19,7 @@ import (
 func createTextItem(
 	t *testing.T,
 	ctx context.Context,
-	repo *contentrepo.Repository,
+	repo *contentpg.Repository,
 	owner, id uuid.UUID,
 	body, title string,
 	capturedAt time.Time,
@@ -35,17 +35,17 @@ func createTextItem(
 		t.Fatal(err)
 	}
 	if keep {
-		if keepErr := value.SetKeep(true, capturedAt.Add(time.Minute)); keepErr != nil {
+		if _, keepErr := value.SetKeep(true, capturedAt.Add(time.Minute)); keepErr != nil {
 			t.Fatal(keepErr)
 		}
 	}
 	if later {
-		if reviewErr := value.SetReviewStatus(domain.ReviewLater, capturedAt.Add(2*time.Minute)); reviewErr != nil {
+		if _, reviewErr := value.SetReviewStatus(domain.ReviewLater, capturedAt.Add(2*time.Minute)); reviewErr != nil {
 			t.Fatal(reviewErr)
 		}
 	}
 	if title != "" {
-		if titleErr := value.SetDisplayTitle(title, capturedAt.Add(3*time.Hour)); titleErr != nil {
+		if _, titleErr := value.SetDisplayTitle(title, capturedAt.Add(3*time.Hour)); titleErr != nil {
 			t.Fatal(titleErr)
 		}
 	}
@@ -61,7 +61,7 @@ func TestCollectionMembershipAndPages(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
 	base := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
 	old := createTextItem(t, ctx, repo, owner, uuid.New(), "old", "updated later", base, true, true)
 	middle := createTextItem(t, ctx, repo, owner, uuid.New(), "middle", "", base.Add(time.Hour), true, false)
@@ -120,7 +120,7 @@ func TestSearchTierPages(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
 	base := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
 	exact := createTextItem(t, ctx, repo, owner, uuid.New(), "other", "Alpha", base, false, false)
 	prefix := createTextItem(t, ctx, repo, owner, uuid.New(), "other", "Alphabet", base.Add(time.Hour), false, false)
@@ -151,9 +151,8 @@ func TestCollectionPagesWithEqualTimestamps(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
 	at := time.Date(2026, time.October, 5, 12, 0, 0, 123456000, time.UTC)
-	// Insertion order differs from ID order; every sort timestamp is equal.
 	ids := []uuid.UUID{
 		uuid.MustParse("00000000-0000-0000-0000-000000000002"),
 		uuid.MustParse("00000000-0000-0000-0000-000000000003"),
@@ -168,14 +167,30 @@ func TestCollectionPagesWithEqualTimestamps(t *testing.T) {
 		list   func(context.Context, collection.ListParams) (collection.Page, error)
 		sortAt time.Time
 	}{
-		{"recent", repo.ListRecent, at},
-		{"library", repo.ListLibrary, at.Add(time.Minute)},
-		{"later", repo.ListLater, at.Add(2 * time.Minute)},
+		{
+			name:   "recent",
+			list:   repo.ListRecent,
+			sortAt: at,
+		},
+		{
+			name:   "library",
+			list:   repo.ListLibrary,
+			sortAt: at.Add(time.Minute),
+		},
+		{
+			name:   "later",
+			list:   repo.ListLater,
+			sortAt: at.Add(2 * time.Minute),
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var after *collection.Anchor
 			for index, id := range want {
-				page, err := tt.list(ctx, collection.ListParams{OwnerID: owner, Limit: 1, After: after})
+				page, err := tt.list(ctx, collection.ListParams{
+					OwnerID: owner,
+					Limit:   1,
+					After:   after,
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -200,7 +215,7 @@ func TestSearchPagesWithinEqualTimestampTier(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
 	at := time.Date(2026, time.October, 5, 12, 0, 0, 123456000, time.UTC)
 	first := uuid.MustParse("00000000-0000-0000-0000-000000000004")
 	second := uuid.MustParse("00000000-0000-0000-0000-000000000005")
@@ -213,7 +228,12 @@ func TestSearchPagesWithinEqualTimestampTier(t *testing.T) {
 	want := []uuid.UUID{second, first, prefix, text}
 	var after *search.Anchor
 	for index, id := range want {
-		page, err := repo.Search(ctx, search.Params{OwnerID: owner, Query: "alpha", Limit: 1, After: after})
+		page, err := repo.Search(ctx, search.Params{
+			OwnerID: owner,
+			Query:   "alpha",
+			Limit:   1,
+			After:   after,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

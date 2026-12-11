@@ -10,11 +10,11 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/horizoonn/relay/platform/pkg/postgres"
+
 	"github.com/horizoonn/relay/content/internal/domain"
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	itemusecase "github.com/horizoonn/relay/content/internal/usecase/item"
 )
@@ -24,9 +24,9 @@ func TestDeleteConcurrentWithURLCapture(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 15*time.Second)
-	captures := capture.NewService(repo, repo, tx)
-	items := itemusecase.NewService(repo, tx)
+	repo := newTestRepository(tx.Executor, 15*time.Second)
+	captures := capture.NewService(repo, repo, repo, tx)
+	items := itemusecase.NewService(repo, repo, tx)
 	url := "https://example.com/delete-race/" + uuid.New().String()
 	command := capture.Command{
 		OwnerID:        owner,
@@ -56,7 +56,10 @@ func TestDeleteConcurrentWithURLCapture(t *testing.T) {
 		captureResult <- struct {
 			value capture.Result
 			err   error
-		}{value, captureErr}
+		}{
+			value,
+			captureErr,
+		}
 	}()
 	waitForLockWait(t, ctx, pool, deletePID)
 	releaseDelete()
@@ -91,9 +94,9 @@ func TestDeleteConcurrentWithPatch(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 15*time.Second)
-	captures := capture.NewService(repo, repo, tx)
-	items := itemusecase.NewService(repo, tx)
+	repo := newTestRepository(tx.Executor, 15*time.Second)
+	captures := capture.NewService(repo, repo, repo, tx)
+	items := itemusecase.NewService(repo, repo, tx)
 	first, err := captures.Capture(ctx, capture.Command{
 		OwnerID:        owner,
 		IdempotencyKey: "first",
@@ -155,7 +158,10 @@ func deleteInsideOpenTransaction(
 			if err := tx.Executor(txCtx).QueryRow(txCtx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 				return err
 			}
-			if err := items.Delete(txCtx, owner, itemID); err != nil {
+			if err := items.Delete(txCtx, itemusecase.DeleteCommand{
+				OwnerID: owner,
+				ItemID:  itemID,
+			}); err != nil {
 				return err
 			}
 			deleted <- pid

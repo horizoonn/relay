@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,23 +18,29 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
-	"github.com/horizoonn/relay/platform/pkg/ratelimit"
-	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/ratelimit"
+	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
+
 	contentlimit "github.com/horizoonn/relay/content/internal/ratelimit"
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
+	contentpg "github.com/horizoonn/relay/content/internal/repository/postgres"
 	contenthttp "github.com/horizoonn/relay/content/internal/transport/http/contentv1"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	"github.com/horizoonn/relay/content/internal/usecase/collection"
 	"github.com/horizoonn/relay/content/internal/usecase/item"
+	"github.com/horizoonn/relay/content/internal/usecase/processing"
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
 
 const origin = "https://relay.example"
+
+func newTestRepository(executor postgres.ExecutorFunc) *contentpg.Repository {
+	return contentpg.NewRepository(executor, 5*time.Second)
+}
 
 type fixture struct {
 	ctx     context.Context //nolint:containedctx // One bounded context covers HTTP and database operations.
@@ -83,9 +90,7 @@ func newFixtureWithRules(t *testing.T, overrides map[contentlimit.Scope]ratelimi
 			Burst:  10000,
 		}
 	}
-	for scope, rule := range overrides {
-		rules[scope] = rule
-	}
+	maps.Copy(rules, overrides)
 	limiter, err := contentlimit.NewLimiter(client, []byte(uuid.NewV7().String()), time.Second, rules, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +113,17 @@ func newFixtureWithRules(t *testing.T, overrides map[contentlimit.Scope]ratelimi
 	t.Cleanup(func() {
 		cleanupCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
+
+		for _, query := range []string{
+			`DELETE FROM content.outbox WHERE aggregate_id IN (SELECT id FROM content.items WHERE owner_id=$1 UNION SELECT item_id FROM content.idempotency_records WHERE owner_id=$1)`,
+			`DELETE FROM content.item_tombstones WHERE item_id IN (SELECT id FROM content.items WHERE owner_id=$1 UNION SELECT item_id FROM content.idempotency_records WHERE owner_id=$1)`,
+			`DELETE FROM content.processing_retry_receipts WHERE owner_id=$1`,
+		} {
+			if _, cleanupErr := pool.Exec(cleanupCtx, query, owner); cleanupErr != nil {
+				t.Errorf("cleanup processing records: %v", cleanupErr)
+			}
+		}
+
 		if _, cleanupErr := pool.Exec(
 			cleanupCtx,
 			`DELETE FROM content.idempotency_records WHERE owner_id=$1`,
@@ -120,14 +136,20 @@ func newFixtureWithRules(t *testing.T, overrides map[contentlimit.Scope]ratelimi
 		}
 	})
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor)
 	codec, err := contenthttp.NewCursorCodec([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, err := contenthttp.NewHandler(capture.NewService(repo, repo, tx),
-		item.NewService(repo, tx), collection.NewService(repo), search.NewService(repo), codec,
-		zap.NewNop())
+	handler, err := contenthttp.NewHandler(
+		capture.NewService(repo, repo, repo, tx),
+		item.NewService(repo, repo, tx),
+		collection.NewService(repo),
+		search.NewService(repo),
+		processing.NewService(repo, repo, tx),
+		codec,
+		zap.NewNop(),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

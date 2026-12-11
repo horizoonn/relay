@@ -9,8 +9,6 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
-
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
 )
 
 func TestExpiredReceiptCleanup(t *testing.T) {
@@ -52,7 +50,7 @@ func TestExpiredReceiptCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	repo := contentrepo.NewRepository(func(context.Context) postgres.Executor {
+	repo := newTestRepository(func(context.Context) postgres.Executor {
 		return pool
 	}, 5*time.Second)
 	locked, err := pool.Begin(ctx)

@@ -13,7 +13,6 @@ import (
 	"github.com/horizoonn/relay/platform/pkg/postgres"
 
 	"github.com/horizoonn/relay/content/internal/domain"
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	itemusecase "github.com/horizoonn/relay/content/internal/usecase/item"
 )
@@ -23,8 +22,8 @@ func TestConcurrentURLCapture(t *testing.T) {
 	ownerID := uuid.New()
 	cleanupOwner(t, pool, ownerID)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
-	service := capture.NewService(repo, repo, tx)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
+	service := capture.NewService(repo, repo, repo, tx)
 	url := "https://example.com/concurrent/" + uuid.New().String()
 	commands := []capture.Command{
 		{
@@ -45,16 +44,32 @@ func TestConcurrentURLCapture(t *testing.T) {
 	reached, release := make(chan int32, 1), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	held := holdBeforeCommit{TxManager: tx, reached: reached, release: release}
-	firstService := capture.NewService(repo, repo, held)
+	held := holdBeforeCommit{
+		TxManager: tx,
+		reached:   reached,
+		release:   release,
+	}
+	firstService := capture.NewService(repo, repo, repo, held)
 	type captureResult struct {
 		value capture.Result
 		err   error
 	}
 	firstDone, secondDone := make(chan captureResult, 1), make(chan captureResult, 1)
-	go func() { result, err := firstService.Capture(ctx, commands[0]); firstDone <- captureResult{result, err} }()
+	go func() {
+		result, err := firstService.Capture(ctx, commands[0])
+		firstDone <- captureResult{
+			result,
+			err,
+		}
+	}()
 	pid := awaitHeldTransaction(t, ctx, reached)
-	go func() { result, err := service.Capture(ctx, commands[1]); secondDone <- captureResult{result, err} }()
+	go func() {
+		result, err := service.Capture(ctx, commands[1])
+		secondDone <- captureResult{
+			result,
+			err,
+		}
+	}()
 	waitForLockWait(t, ctx, pool, pid)
 	unblock()
 	a, b := <-firstDone, <-secondDone
@@ -84,8 +99,11 @@ func TestConcurrentURLCapture(t *testing.T) {
 	if scanErr := pool.QueryRow(ctx, receiptCountQuery, ownerID).Scan(&receipts); scanErr != nil || receipts != 2 {
 		t.Fatalf("receipt count=%d scanErr=%v", receipts, scanErr)
 	}
-	items := itemusecase.NewService(repo, tx)
-	if deleteErr := items.Delete(ctx, ownerID, results[0].ItemID); deleteErr != nil {
+	items := itemusecase.NewService(repo, repo, tx)
+	if deleteErr := items.Delete(ctx, itemusecase.DeleteCommand{
+		OwnerID: ownerID,
+		ItemID:  results[0].ItemID,
+	}); deleteErr != nil {
 		t.Fatal(deleteErr)
 	}
 	replay, err := service.Capture(ctx, commands[0])
@@ -105,7 +123,7 @@ func TestExpiredCaptureKey(t *testing.T) {
 	ownerID := uuid.New()
 	cleanupOwner(t, pool, ownerID)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
+	repo := newTestRepository(tx.Executor, 5*time.Second)
 	old := capture.ClaimParams{
 		OwnerID:            ownerID,
 		Key:                "expired",

@@ -10,23 +10,27 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/horizoonn/relay/platform/pkg/postgres"
+
 	"github.com/horizoonn/relay/content/internal/domain"
-	contentrepo "github.com/horizoonn/relay/content/internal/repository/postgres"
+	contentpg "github.com/horizoonn/relay/content/internal/repository/postgres"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
 	itemusecase "github.com/horizoonn/relay/content/internal/usecase/item"
 )
 
 type heldItemRepository struct {
-	*contentrepo.Repository
+	*contentpg.Repository
 	executor postgres.ExecutorFunc
 	reached  chan int32
 	release  <-chan struct{}
 }
 
-func (r heldItemRepository) GetForUpdate(ctx context.Context, owner, id uuid.UUID) (domain.Item, error) {
+func (r heldItemRepository) GetForUpdate(
+	ctx context.Context,
+	owner, id uuid.UUID,
+) (domain.Item, error) {
 	value, err := r.Repository.GetForUpdate(ctx, owner, id)
 	if err != nil {
 		return domain.Item{}, err
@@ -50,8 +54,8 @@ func TestPatchOwnerScopeAndConcurrency(t *testing.T) {
 	owner, other := uuid.New(), uuid.New()
 	cleanupOwner(t, pool, owner)
 	tx := postgres.NewTxManager(pool)
-	repo := contentrepo.NewRepository(tx.Executor, 5*time.Second)
-	created, err := capture.NewService(repo, repo, tx).Capture(ctx, capture.Command{
+	repo := newTestRepository(tx.Executor, 5*time.Second)
+	created, err := capture.NewService(repo, repo, repo, tx).Capture(ctx, capture.Command{
 		OwnerID:        owner,
 		IdempotencyKey: "create",
 		SourceType:     domain.SourceText,
@@ -60,11 +64,14 @@ func TestPatchOwnerScopeAndConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := itemusecase.NewService(repo, tx)
+	items := itemusecase.NewService(repo, repo, tx)
 	if _, getErr := items.Get(ctx, other, created.ItemID); !errors.Is(getErr, itemusecase.ErrItemNotFound) {
 		t.Fatalf("foreign Get: %v", getErr)
 	}
-	if deleteErr := items.Delete(ctx, other, created.ItemID); !errors.Is(deleteErr, itemusecase.ErrItemNotFound) {
+	if deleteErr := items.Delete(ctx, itemusecase.DeleteCommand{
+		OwnerID: other,
+		ItemID:  created.ItemID,
+	}); !errors.Is(deleteErr, itemusecase.ErrItemNotFound) {
 		t.Fatalf("foreign Delete: %v", deleteErr)
 	}
 	var beforeCaptured, beforeUpdated time.Time
@@ -81,12 +88,21 @@ func TestPatchOwnerScopeAndConcurrency(t *testing.T) {
 	reached, release := make(chan int32, 1), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	held := heldItemRepository{Repository: repo, executor: tx.Executor, reached: reached, release: release}
+	held := heldItemRepository{
+		Repository: repo,
+		executor:   tx.Executor,
+		reached:    reached,
+		release:    release,
+	}
 	keep, later := true, domain.ReviewLater
-	firstCommand := itemusecase.PatchCommand{OwnerID: owner, ItemID: created.ItemID, Keep: &keep}
+	firstCommand := itemusecase.PatchCommand{
+		OwnerID: owner,
+		ItemID:  created.ItemID,
+		Keep:    &keep,
+	}
 	firstDone := make(chan error, 1)
 	go func() {
-		_, patchErr := itemusecase.NewService(held, tx).Patch(ctx, firstCommand)
+		_, patchErr := itemusecase.NewService(held, repo, tx).Patch(ctx, firstCommand)
 		firstDone <- patchErr
 	}()
 	pid := awaitHeldTransaction(t, ctx, reached)
@@ -96,8 +112,15 @@ func TestPatchOwnerScopeAndConcurrency(t *testing.T) {
 	}
 	secondDone := make(chan patchResult, 1)
 	go func() {
-		value, patchErr := items.Patch(ctx, itemusecase.PatchCommand{OwnerID: owner, ItemID: created.ItemID, ReviewStatus: &later})
-		secondDone <- patchResult{value, patchErr}
+		value, patchErr := items.Patch(ctx, itemusecase.PatchCommand{
+			OwnerID:      owner,
+			ItemID:       created.ItemID,
+			ReviewStatus: &later,
+		})
+		secondDone <- patchResult{
+			value.Item,
+			patchErr,
+		}
 	}()
 	waitForLockWait(t, ctx, pool, pid)
 	unblock()
@@ -143,13 +166,19 @@ func TestPatchOwnerScopeAndConcurrency(t *testing.T) {
 	if !noOpUpdated.Equal(patchedUpdated) {
 		t.Fatalf("no-op PATCH changed updated_at: %s -> %s", patchedUpdated, noOpUpdated)
 	}
-	if err := items.Delete(ctx, owner, created.ItemID); err != nil {
+	if err := items.Delete(ctx, itemusecase.DeleteCommand{
+		OwnerID: owner,
+		ItemID:  created.ItemID,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := items.Get(ctx, owner, created.ItemID); !errors.Is(err, itemusecase.ErrItemNotFound) {
 		t.Fatalf("Get after Delete: %v", err)
 	}
-	if err := items.Delete(ctx, owner, created.ItemID); !errors.Is(err, itemusecase.ErrItemNotFound) {
+	if err := items.Delete(ctx, itemusecase.DeleteCommand{
+		OwnerID: owner,
+		ItemID:  created.ItemID,
+	}); !errors.Is(err, itemusecase.ErrItemNotFound) {
 		t.Fatalf("repeated Delete: %v", err)
 	}
 }
