@@ -28,7 +28,7 @@ security: []
 
 x-ogen:
   target: ./shared/pkg/openapi/identity/v1
-  package: identity_v1
+  package: identityapi
   clean: true
 
 paths:
