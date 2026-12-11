@@ -37,7 +37,7 @@ func NewSession(
 
 func (s Session) Validate() error {
 	if s.ID == uuid.Nil() || s.UserID == uuid.Nil() || s.CSRFHash == [32]byte{} ||
-		s.CreatedAt.IsZero() || !s.ExpiresAt.After(s.CreatedAt) ||
+		s.CreatedAt.IsZero() || !s.ExpiresAt.After(s.CreatedAt) || s.ExpiresAt.Sub(s.CreatedAt) > MaxSessionLifetime ||
 		s.AuthenticatedAt.Before(s.CreatedAt) || !s.AuthenticatedAt.Before(s.ExpiresAt) ||
 		s.LastSeenAt.Before(s.AuthenticatedAt) || !s.LastSeenAt.Before(s.ExpiresAt) ||
 		(s.RevokedAt != nil && s.RevokedAt.Before(s.CreatedAt)) {

@@ -1,4 +1,4 @@
-package user
+package postgres
 
 import (
 	"context"
@@ -10,12 +10,12 @@ import (
 	"github.com/horizoonn/relay/identity/internal/domain"
 )
 
-func (r *Repository) Create(
+func (r *Repository) CreateUser(
 	ctx context.Context,
-	user domain.User,
+	account domain.User,
 	passwordHash string,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
 
 	const query = `
@@ -28,8 +28,17 @@ func (r *Repository) Create(
 		INSERT INTO identity.password_credentials (user_id, password_hash, created_at, updated_at)
 		SELECT id, $7, $5, $6 FROM created
 	`
-	_, err := r.executor(ctx).Exec(ctx, query, user.ID, user.Email, user.EmailVerifiedAt,
-		string(user.State), user.CreatedAt, user.UpdatedAt, passwordHash)
+	_, err := r.executor(ctx).Exec(
+		ctx,
+		query,
+		account.ID,
+		account.Email,
+		account.EmailVerifiedAt,
+		string(account.State),
+		account.CreatedAt,
+		account.UpdatedAt,
+		passwordHash,
+	)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_uidx" {
 		return domain.ErrEmailAlreadyRegistered

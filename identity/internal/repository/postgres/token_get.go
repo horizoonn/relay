@@ -1,4 +1,4 @@
-package accounttoken
+package postgres
 
 import (
 	"context"
@@ -10,16 +10,19 @@ import (
 	"github.com/horizoonn/relay/identity/internal/domain"
 )
 
-func (r *Repository) Get(ctx context.Context, hash [32]byte) (domain.AccountToken, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+func (r *Repository) GetAccountToken(
+	ctx context.Context,
+	hash [32]byte,
+) (domain.AccountToken, error) {
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
+
 	const query = `
 		SELECT user_id, purpose, created_at, expires_at, used_at
-		FROM identity.account_tokens WHERE token_hash = $1
+		FROM identity.account_tokens
+		WHERE token_hash = $1
 	`
-	token := domain.AccountToken{
-		Hash: hash,
-	}
+	token := domain.AccountToken{Hash: hash}
 	err := r.executor(ctx).QueryRow(ctx, query, hash[:]).Scan(
 		&token.UserID,
 		&token.Purpose,
@@ -32,6 +35,9 @@ func (r *Repository) Get(ctx context.Context, hash [32]byte) (domain.AccountToke
 	}
 	if err != nil {
 		return domain.AccountToken{}, fmt.Errorf("get account token: %w", err)
+	}
+	if err := token.Validate(); err != nil {
+		return domain.AccountToken{}, fmt.Errorf("restore account token: %w", err)
 	}
 	return token, nil
 }

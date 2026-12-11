@@ -1,10 +1,27 @@
 package domain
 
 import (
+	"errors"
 	"testing"
 	"time"
 	"uuid"
 )
+
+func TestSessionLifetime(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	for _, lifetime := range []time.Duration{time.Hour, MaxSessionLifetime, MaxSessionLifetime + time.Microsecond} {
+		session, err := NewSession(uuid.NewV7(), [32]byte{1}, now, now.Add(lifetime))
+		if lifetime > MaxSessionLifetime {
+			if !errors.Is(err, ErrInvalidSession) {
+				t.Fatal("oversized session lifetime accepted", err)
+			}
+			continue
+		}
+		if err != nil || session.Validate() != nil {
+			t.Fatal("valid session lifetime rejected", err)
+		}
+	}
+}
 
 func TestSessionActive(t *testing.T) {
 	t.Parallel()

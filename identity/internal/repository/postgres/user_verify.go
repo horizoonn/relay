@@ -1,4 +1,4 @@
-package user
+package postgres
 
 import (
 	"context"
@@ -9,9 +9,10 @@ import (
 	"github.com/horizoonn/relay/identity/internal/domain"
 )
 
-func (r *Repository) VerifyEmail(ctx context.Context, id uuid.UUID, now time.Time) error {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+func (r *Repository) VerifyUserEmail(ctx context.Context, id uuid.UUID, now time.Time) error {
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
+
 	const query = `
 		UPDATE identity.users
 		SET email_verified_at = COALESCE(email_verified_at, GREATEST(created_at, updated_at, $2)),

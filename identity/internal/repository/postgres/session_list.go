@@ -1,4 +1,4 @@
-package session
+package postgres
 
 import (
 	"context"
@@ -6,17 +6,16 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/horizoonn/relay/identity/internal/repository/postgres/model"
 	sessioncase "github.com/horizoonn/relay/identity/internal/usecase/session"
 )
 
-func (r *Repository) ListActive(
+func (r *Repository) ListActiveSessions(
 	ctx context.Context,
 	userID uuid.UUID,
 	now time.Time,
 	params sessioncase.ListParams,
 ) (sessioncase.Page, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
 
 	const query = `
@@ -30,27 +29,34 @@ func (r *Repository) ListActive(
 	var afterAt any
 	afterID := uuid.Nil()
 	if params.After != nil {
-		afterAt, afterID = params.After.CreatedAt, params.After.ID
+		afterAt = params.After.CreatedAt
+		afterID = params.After.ID
 	}
 	rows, err := r.executor(ctx).Query(ctx, query, userID, now, afterAt, afterID, params.Limit+1)
 	if err != nil {
 		return sessioncase.Page{}, fmt.Errorf("query active sessions: %w", err)
 	}
 	defer rows.Close()
+
 	items := make([]sessioncase.Info, 0, params.Limit+1)
 	for rows.Next() {
-		var stored model.SessionInfo
-		if err := stored.Scan(rows); err != nil {
+		var info sessioncase.Info
+		if err := rows.Scan(
+			&info.ID,
+			&info.CreatedAt,
+			&info.AuthenticatedAt,
+			&info.LastSeenAt,
+			&info.ExpiresAt,
+		); err != nil {
 			return sessioncase.Page{}, fmt.Errorf("scan active session: %w", err)
 		}
-		items = append(items, stored.ToInfo())
+		items = append(items, info)
 	}
 	if err := rows.Err(); err != nil {
 		return sessioncase.Page{}, fmt.Errorf("iterate active sessions: %w", err)
 	}
-	page := sessioncase.Page{
-		Sessions: items,
-	}
+
+	page := sessioncase.Page{Sessions: items}
 	if len(items) > params.Limit {
 		page.Sessions = items[:params.Limit]
 		last := page.Sessions[len(page.Sessions)-1]

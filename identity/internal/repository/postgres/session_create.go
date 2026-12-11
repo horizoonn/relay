@@ -1,4 +1,4 @@
-package session
+package postgres
 
 import (
 	"context"
@@ -7,12 +7,12 @@ import (
 	"github.com/horizoonn/relay/identity/internal/domain"
 )
 
-func (r *Repository) Create(
+func (r *Repository) CreateSession(
 	ctx context.Context,
-	session domain.Session,
+	sess domain.Session,
 	refreshHash [32]byte,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
 
 	const query = `
@@ -29,14 +29,14 @@ func (r *Repository) Create(
 	_, err := r.executor(ctx).Exec(
 		ctx,
 		query,
-		session.ID,
-		session.UserID,
-		session.CSRFHash[:],
-		session.CreatedAt,
-		session.AuthenticatedAt,
-		session.LastSeenAt,
-		session.ExpiresAt,
-		session.RevokedAt,
+		sess.ID,
+		sess.UserID,
+		sess.CSRFHash[:],
+		sess.CreatedAt,
+		sess.AuthenticatedAt,
+		sess.LastSeenAt,
+		sess.ExpiresAt,
+		sess.RevokedAt,
 		refreshHash[:],
 	)
 	if err != nil {

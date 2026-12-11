@@ -1,4 +1,4 @@
-package session
+package postgres
 
 import (
 	"context"
@@ -6,24 +6,26 @@ import (
 	"time"
 )
 
-func (r *Repository) DeleteExpired(
+func (r *Repository) DeleteExpiredSessions(
 	ctx context.Context,
 	before time.Time,
 	limit int,
 ) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.operationTimeout)
+	ctx, cancel := r.withTimeout(ctx)
 	defer cancel()
 
 	const query = `
 		WITH expired AS (
-		    SELECT id FROM identity.sessions
-		    WHERE expires_at <= $1
-		    ORDER BY expires_at, id
-		    FOR UPDATE SKIP LOCKED
-		    LIMIT $2
+			SELECT id
+			FROM identity.sessions
+			WHERE expires_at <= $1
+			ORDER BY expires_at, id
+			FOR UPDATE SKIP LOCKED
+			LIMIT $2
 		)
 		DELETE FROM identity.sessions AS sessions
-		USING expired WHERE sessions.id = expired.id
+		USING expired
+		WHERE sessions.id = expired.id
 	`
 	result, err := r.executor(ctx).Exec(ctx, query, before, limit)
 	if err != nil {
