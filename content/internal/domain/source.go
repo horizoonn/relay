@@ -48,10 +48,25 @@ func (s Source) valid() bool {
 		normalized, err := NormalizeURL(s.OriginalURL)
 		return s.Text == "" && err == nil && s.NormalizedURL == normalized
 	case SourceText:
-		return s.OriginalURL == "" && s.NormalizedURL == "" &&
-			utf8.ValidString(s.Text) && !strings.ContainsRune(s.Text, '\x00') &&
-			len(s.Text) <= 65536 && strings.TrimSpace(s.Text) != ""
+		return s.validText()
 	default:
 		return false
 	}
+}
+
+func (s Source) validStored() bool {
+	switch s.Type {
+	case SourceURL:
+		return s.Text == "" && s.OriginalURL != "" && s.NormalizedURL != ""
+	case SourceText:
+		return s.validText()
+	default:
+		return false
+	}
+}
+
+func (s Source) validText() bool {
+	return s.OriginalURL == "" && s.NormalizedURL == "" &&
+		utf8.ValidString(s.Text) && !strings.ContainsRune(s.Text, '\x00') &&
+		len(s.Text) <= 65536 && strings.TrimSpace(s.Text) != ""
 }

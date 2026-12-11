@@ -49,7 +49,7 @@ func RestoreItem(state ItemState) (Item, error) {
 	i := Item{
 		state: state,
 	}
-	if err := i.Validate(); err != nil {
+	if err := i.validate(false); err != nil {
 		return Item{}, err
 	}
 	return i, nil
@@ -102,10 +102,18 @@ func (i Item) LaterAt() (time.Time, bool) {
 }
 
 func (i Item) Validate() error {
+	return i.validate(true)
+}
+
+func (i Item) validate(strictSource bool) error {
 	if i.state.ID == uuid.Nil() || i.state.OwnerID == uuid.Nil() {
 		return fmt.Errorf("%w: missing ID or owner ID", ErrInvalidItem)
 	}
-	if !i.state.Source.valid() {
+	sourceValid := i.state.Source.validStored()
+	if strictSource {
+		sourceValid = i.state.Source.valid()
+	}
+	if !sourceValid {
 		return fmt.Errorf("%w: invalid source", ErrInvalidItem)
 	}
 	if !i.state.ReviewStatus.valid() {
@@ -127,12 +135,12 @@ func (i Item) Validate() error {
 	return nil
 }
 
-func (i *Item) SetKeep(keep bool, now time.Time) error {
+func (i *Item) SetKeep(keep bool, now time.Time) (bool, error) {
 	if (i.state.KeptAt != nil) == keep {
-		return nil
+		return false, nil
 	}
 	if now.IsZero() {
-		return ErrInvalidItem
+		return false, ErrInvalidItem
 	}
 	if keep {
 		i.state.KeptAt = &now
@@ -140,18 +148,18 @@ func (i *Item) SetKeep(keep bool, now time.Time) error {
 		i.state.KeptAt = nil
 	}
 	i.state.UpdatedAt = now
-	return nil
+	return true, nil
 }
 
-func (i *Item) SetReviewStatus(status ReviewStatus, now time.Time) error {
+func (i *Item) SetReviewStatus(status ReviewStatus, now time.Time) (bool, error) {
 	if !status.valid() {
-		return ErrInvalidReviewStatus
+		return false, ErrInvalidReviewStatus
 	}
 	if i.state.ReviewStatus == status {
-		return nil
+		return false, nil
 	}
 	if now.IsZero() {
-		return ErrInvalidItem
+		return false, ErrInvalidItem
 	}
 	if status == ReviewLater {
 		i.state.LaterAt = &now
@@ -160,34 +168,34 @@ func (i *Item) SetReviewStatus(status ReviewStatus, now time.Time) error {
 	}
 	i.state.ReviewStatus = status
 	i.state.UpdatedAt = now
-	return nil
+	return true, nil
 }
 
-func (i *Item) SetDisplayTitle(title string, now time.Time) error {
+func (i *Item) SetDisplayTitle(title string, now time.Time) (bool, error) {
 	if !validTitle(title) {
-		return ErrInvalidDisplayTitle
+		return false, ErrInvalidDisplayTitle
 	}
 	if i.state.DisplayTitle == title {
-		return nil
+		return false, nil
 	}
 	if now.IsZero() {
-		return ErrInvalidItem
+		return false, ErrInvalidItem
 	}
 	i.state.DisplayTitle = title
 	i.state.UpdatedAt = now
-	return nil
+	return true, nil
 }
 
-func (i *Item) ClearDisplayTitle(now time.Time) error {
+func (i *Item) ClearDisplayTitle(now time.Time) (bool, error) {
 	if i.state.DisplayTitle == "" {
-		return nil
+		return false, nil
 	}
 	if now.IsZero() {
-		return ErrInvalidItem
+		return false, ErrInvalidItem
 	}
 	i.state.DisplayTitle = ""
 	i.state.UpdatedAt = now
-	return nil
+	return true, nil
 }
 
 func (i *Item) ApplyCapture(keep, later bool, now time.Time) error {
@@ -196,12 +204,12 @@ func (i *Item) ApplyCapture(keep, later bool, now time.Time) error {
 	}
 	previousUpdatedAt := i.state.UpdatedAt
 	if keep {
-		if err := i.SetKeep(true, now); err != nil {
+		if _, err := i.SetKeep(true, now); err != nil {
 			return err
 		}
 	}
 	if later {
-		if err := i.SetReviewStatus(ReviewLater, now); err != nil {
+		if _, err := i.SetReviewStatus(ReviewLater, now); err != nil {
 			return err
 		}
 	}

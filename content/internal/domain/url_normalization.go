@@ -248,8 +248,8 @@ func removeDotSegments(path string) string {
 }
 
 func removeLastSegment(path string) string {
-	if i := strings.LastIndexByte(path, '/'); i >= 0 {
-		return path[:i]
+	if before, _, ok := strings.CutLast(path, "/"); ok {
+		return before
 	}
 	return ""
 }
