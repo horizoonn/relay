@@ -31,15 +31,17 @@ COPY platform/go.* ./platform/
 COPY shared/go.* ./shared/
 RUN cd content && GOWORK=off go mod download
 
-COPY content ./content
-COPY platform ./platform
-COPY shared ./shared
+COPY shared/api/bundles/content.openapi.v1.bundle.yaml ./shared/api/bundles/content.openapi.v1.bundle.yaml
 
 ARG OGEN_VERSION=v1.24.0
 RUN cd shared && GOWORK=off go run github.com/ogen-go/ogen/cmd/ogen@${OGEN_VERSION} \
     --target ./pkg/openapi/content/v1 \
-    --package content_v1 \
+    --package contentapi \
     --clean ./api/bundles/content.openapi.v1.bundle.yaml
+
+COPY content ./content
+COPY platform ./platform
+COPY shared ./shared
 
 ARG TARGETOS=linux
 ARG TARGETARCH

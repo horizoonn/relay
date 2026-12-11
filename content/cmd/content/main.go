@@ -18,6 +18,9 @@ func main() {
 }
 
 func run() (exitCode int) {
+	if len(os.Args) == 2 && os.Args[1] == "health" {
+		return runHealth()
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Printf("load config: %v", err)
