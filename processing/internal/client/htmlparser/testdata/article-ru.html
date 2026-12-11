@@ -1,0 +1,19 @@
+<!doctype html><html><head><title>HTML title</title>
+<meta property="og:title" content="Статья о надёжной очереди"><meta name="twitter:title" content="Twitter title">
+<meta property="og:description" content="Как сохранять результат и повторять доставку.">
+<meta property="og:site_name" content="Relay Notes"><meta property="og:image" content="../cover.png">
+<meta name="author" content="HTML Author"><meta property="article:published_time" content="2026-10-09T15:00:00+03:00">
+<link rel="canonical" href="/articles/queue"><link rel="shortcut icon" href="/favicon.ico">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","url":"https://example.com/articles/queue","headline":"JSON title","author":{"@type":"Person","name":"Ильяс"},"publisher":{"name":"JSON Publisher"},"datePublished":"2026-10-09T13:00:00+03:00"}</script>
+</head><body><nav><a href="/">Home</a><a href="/login">Login</a></nav><article><h1>Статья о надёжной очереди</h1>
+<p>При сохранении ссылки Content записывает исходный адрес, намерение обработки и событие в одной транзакции. Подтверждённое сохранение не зависит от доступности Kafka или внешнего сайта. Обработка выполняется отдельно и не блокирует пользовательский запрос.</p>
+<p>Processing сохраняет результат перед доставкой. Если Content временно недоступен, повторяется только передача результата. Повторная загрузка статьи не требуется, а идентификатор результата защищает от повторного применения.</p>
+<ul><li>Проверяем актуальный запуск.</li><li>Фиксируем результат в PostgreSQL.</li></ul>
+<pre><code>func deliver() {
+    if ready {
+        send(result)
+    }
+}</code></pre>
+<table><tr><th>State</th><th>Action</th></tr><tr><td>ready</td><td>deliver</td></tr></table>
+<p>После удаления материала поздний результат отклоняется. Исходный адрес остаётся неизменным, а canonical и конечный URL служат метаданными и не меняют идентичность пользовательской ссылки.</p>
+</article><footer>Footer noise unrelated to article</footer></body></html>
