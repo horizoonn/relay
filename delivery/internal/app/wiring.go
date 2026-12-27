@@ -95,16 +95,17 @@ func New(ctx context.Context, cfg config.Config, log *zap.Logger) (*App, error) 
 	}
 
 	a := &App{
-		metricsAddress:  cfg.MetricsAddress,
-		metricsHandler:  httpmetrics.Handler(metrics.Registry),
-		log:             log,
-		pool:            pool,
-		content:         content,
-		repo:            repo,
-		lifecycle:       lifecycle,
-		kafkaBrokers:    cfg.KafkaBrokers,
-		shutdownCh:      shutdownCh,
-		shutdownTimeout: cfg.ShutdownTimeout,
+		metricsAddress:   cfg.MetricsAddress,
+		metricsHandler:   httpmetrics.Handler(metrics.Registry),
+		log:              log,
+		pool:             pool,
+		content:          content,
+		repo:             repo,
+		lifecycle:        lifecycle,
+		kafkaBrokers:     cfg.KafkaBrokers,
+		shutdownCh:       shutdownCh,
+		shutdownTimeout:  cfg.ShutdownTimeout,
+		historyRetention: cfg.HistoryRetention,
 	}
 
 	mux := http.NewServeMux()

@@ -12,6 +12,9 @@ CREATE TABLE delivery.clients (
 CREATE INDEX clients_active_idx ON delivery.clients (owner_id, registered_at DESC, id DESC)
     WHERE revoked_at IS NULL;
 
+CREATE INDEX clients_revoked_idx ON delivery.clients (revoked_at, id)
+    WHERE revoked_at IS NOT NULL;
+
 CREATE TABLE delivery.deliveries (
     id uuid PRIMARY KEY,
     owner_id uuid NOT NULL,
@@ -38,6 +41,11 @@ CREATE INDEX deliveries_pending_stream_idx
 CREATE INDEX deliveries_active_item_idx ON delivery.deliveries (item_id)
     WHERE state IN ('pending', 'received');
 
+CREATE INDEX deliveries_client_idx ON delivery.deliveries (owner_id, target_client_id);
+
+CREATE INDEX deliveries_terminal_idx ON delivery.deliveries (COALESCE(dismissed_at, cancelled_at), id)
+    WHERE state IN ('dismissed', 'cancelled');
+
 CREATE TABLE delivery.send_receipts (
     owner_id uuid NOT NULL,
     key text NOT NULL,
@@ -48,6 +56,7 @@ CREATE TABLE delivery.send_receipts (
 );
 
 CREATE INDEX send_receipts_expiry_idx ON delivery.send_receipts (expires_at);
+CREATE INDEX send_receipts_delivery_idx ON delivery.send_receipts (delivery_id);
 
 -- +goose Down
 DROP TABLE delivery.send_receipts;

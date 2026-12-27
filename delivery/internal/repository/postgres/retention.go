@@ -71,3 +71,59 @@ func (r *Repository) DeleteExpiredLifecycle(ctx context.Context, now time.Time) 
 	}
 	return nil
 }
+
+func (r *Repository) DeleteExpiredHistory(ctx context.Context, cutoff time.Time) error {
+	opCtx, cancel := r.withTimeout(ctx)
+	defer cancel()
+
+	db := r.executor(opCtx)
+	const deleteHistory = `
+		WITH expired AS (
+			SELECT d.id
+			FROM delivery.deliveries d
+			WHERE d.state IN ('dismissed', 'cancelled')
+				AND COALESCE(d.dismissed_at, d.cancelled_at) <= $1
+				AND NOT EXISTS (SELECT 1 FROM delivery.send_receipts r WHERE r.delivery_id = d.id)
+			ORDER BY COALESCE(d.dismissed_at, d.cancelled_at), d.id
+			LIMIT $2 FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM delivery.deliveries d USING expired e WHERE d.id = e.id
+	`
+	if _, err := db.Exec(opCtx, deleteHistory, cutoff, retentionBatchSize); err != nil {
+		return fmt.Errorf("delete terminal deliveries: %w", err)
+	}
+
+	const deleteReceived = `
+		WITH expired AS (
+			SELECT d.id
+			FROM delivery.clients c
+			JOIN delivery.deliveries d ON (d.owner_id, d.target_client_id) = (c.owner_id, c.id)
+			WHERE c.revoked_at <= $1 AND d.state = 'received'
+				AND NOT EXISTS (SELECT 1 FROM delivery.send_receipts r WHERE r.delivery_id = d.id)
+			ORDER BY c.revoked_at, c.id, d.id
+			LIMIT $2 FOR UPDATE OF d SKIP LOCKED
+		)
+		DELETE FROM delivery.deliveries d USING expired e WHERE d.id = e.id
+	`
+	if _, err := db.Exec(opCtx, deleteReceived, cutoff, retentionBatchSize); err != nil {
+		return fmt.Errorf("delete received deliveries for revoked clients: %w", err)
+	}
+
+	const deleteClients = `
+		WITH expired AS (
+			SELECT c.id
+			FROM delivery.clients c
+			WHERE c.revoked_at <= $1 AND NOT EXISTS (
+				SELECT 1 FROM delivery.deliveries d
+				WHERE (d.owner_id, d.target_client_id) = (c.owner_id, c.id)
+			)
+			ORDER BY c.revoked_at, c.id
+			LIMIT $2 FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM delivery.clients c USING expired e WHERE c.id = e.id
+	`
+	if _, err := db.Exec(opCtx, deleteClients, cutoff, retentionBatchSize); err != nil {
+		return fmt.Errorf("delete revoked clients: %w", err)
+	}
+	return nil
+}

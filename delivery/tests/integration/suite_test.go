@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 	"uuid"
@@ -12,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/delivery/internal/domain"
 	deliverypg "github.com/horizoonn/relay/delivery/internal/repository/postgres"
@@ -51,22 +51,11 @@ func fixture(
 	t *testing.T,
 ) (context.Context, *pgxpool.Pool, *postgres.TxManager, *deliverypg.Repository) {
 	t.Helper()
-	dsn := os.Getenv("RELAY_DELIVERY_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("RELAY_DELIVERY_TEST_DATABASE_URL is required")
-	}
+	pool := testutil.OpenPool(t, "RELAY_DELIVERY_TEST_DATABASE_URL", func(cfg *pgxpool.Config) {
+		cfg.MaxConns = max(cfg.MaxConns, 16)
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.MaxConns = max(cfg.MaxConns, 16)
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	tx := postgres.NewTxManager(pool)
 	return ctx, pool, tx, deliverypg.NewRepository(tx.Executor, 5*time.Second)
 }

@@ -148,3 +148,58 @@ func TestRevokeWhileSendAwaitsContent(t *testing.T) {
 		t.Fatalf("uncommitted receipt persisted, count %d, error %v", count, err)
 	}
 }
+
+func TestHistoryCleanupPreservesActiveInboxAndReceipts(t *testing.T) {
+	ctx, pool, tx, repo := fixture(t)
+	owner, item := uuid.New(), uuid.New()
+	svc := delivery.NewService(repo, contentStub{item: item}, tx)
+	active, err := svc.Register(ctx, owner, "Active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := svc.Register(ctx, owner, "Revoked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, client := range []domain.Client{active, revoked} {
+		for _, key := range []string{"pending", "received"} {
+			id, _, sendErr := svc.Send(ctx, owner, client.ID, item, client.Name+key)
+			if sendErr != nil {
+				t.Fatal(sendErr)
+			}
+			if key == "received" {
+				if ackErr := svc.Ack(ctx, owner, client.ID, id); ackErr != nil {
+					t.Fatal(ackErr)
+				}
+			}
+		}
+	}
+	if err := svc.Revoke(ctx, owner, revoked.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantClients, wantRows int) {
+		t.Helper()
+		if err := repo.DeleteExpiredHistory(ctx, time.Now().UTC().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		var clients, rows, live int
+		if err := pool.QueryRow(ctx, `
+			SELECT
+				(SELECT count(*) FROM delivery.clients WHERE owner_id = $1),
+				count(*),
+				count(*) FILTER (WHERE target_client_id = $2 AND state IN ('pending', 'received'))
+			FROM delivery.deliveries
+			WHERE owner_id = $1
+		`, owner, active.ID).Scan(&clients, &rows, &live); err != nil {
+			t.Fatal(err)
+		}
+		if clients != wantClients || rows != wantRows || live != 2 {
+			t.Fatalf("clients=%d rows=%d active=%d", clients, rows, live)
+		}
+	}
+	check(2, 4)
+	if _, err := pool.Exec(ctx, `DELETE FROM delivery.send_receipts WHERE owner_id=$1`, owner); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 2)
+}

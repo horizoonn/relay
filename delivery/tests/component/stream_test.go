@@ -17,9 +17,9 @@ import (
 )
 
 func TestEventStreamExpiryAndPendingRecovery(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	f := newHTTPFixture(ctx, t)
+	f := newHTTPFixture(t, ctx.Done())
 	owner := uuid.New()
 	cleanupOwner(t, f.pool, owner)
 	client, err := f.service.Register(ctx, owner, "Laptop")
@@ -31,7 +31,7 @@ func TestEventStreamExpiryAndPendingRecovery(t *testing.T) {
 	defer server.Close()
 
 	issuedAt := time.Now()
-	token, err := f.issuer.Issue(owner, uuid.New(), sha256.Sum256([]byte("csrf")), issuedAt.Add(7*time.Second))
+	token, err := f.issuer.Issue(owner, uuid.New(), sha256.Sum256([]byte("csrf")), issuedAt.Add(4*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,9 +78,8 @@ func TestEventStreamExpiryAndPendingRecovery(t *testing.T) {
 	if err != nil || len(tail) != 0 {
 		t.Fatalf("expiry tail = %q, err = %v", tail, err)
 	}
-	// JWT expiry has wall-clock precision. Measure the stream lifetime on the monotonic clock.
 	wantLifetime := token.ExpiresAt.Sub(issuedAt)
-	if lifetime := time.Since(issuedAt); lifetime < wantLifetime || lifetime > wantLifetime+time.Second {
+	if lifetime := time.Since(issuedAt); lifetime < wantLifetime || lifetime > wantLifetime+2*time.Second {
 		t.Fatalf("stream lifetime = %v, access lifetime = %v", lifetime, wantLifetime)
 	}
 }

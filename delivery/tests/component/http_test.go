@@ -17,7 +17,7 @@ import (
 func TestClientRegistrationSecurity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	f := newHTTPFixture(ctx, t)
+	f := newHTTPFixture(t, ctx.Done())
 	ownerID := uuid.New()
 	cleanupOwner(t, f.pool, ownerID)
 	csrf := strings.Repeat("b", 43)

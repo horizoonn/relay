@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmetrics"
+	"github.com/horizoonn/relay/platform/pkg/lifecycle"
 
 	"github.com/horizoonn/relay/delivery/internal/client/contentgrpc"
 	deliverypg "github.com/horizoonn/relay/delivery/internal/repository/postgres"
@@ -33,21 +34,16 @@ type App struct {
 	server            *http.Server
 	shutdownCh        chan struct{}
 	shutdownOnce      sync.Once
+	historyRetention  time.Duration
 	shutdownTimeout   time.Duration
 	acceptingRequests atomic.Bool
-	listenAddress     atomic.Pointer[string]
 }
 
-func (a *App) HTTPAddress() string {
-	if address := a.listenAddress.Load(); address != nil {
-		return *address
-	}
-	return ""
+func (a *App) Run(ctx context.Context) error {
+	return lifecycle.Run(ctx, a.shutdownTimeout, a.serve, a.closeResources)
 }
 
-func (a *App) Run(ctx context.Context) (runErr error) {
-	defer a.closeResources()
-
+func (a *App) serve(ctx context.Context) (runErr error) {
 	var listenConfig net.ListenConfig
 	listener, err := listenConfig.Listen(ctx, "tcp", a.server.Addr)
 	if err != nil {
@@ -60,20 +56,23 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 	}
 	defer stopMetrics()
 	bound := listener.Addr().String()
-	a.listenAddress.Store(&bound)
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	var workers sync.WaitGroup
-	workers.Go(func() { runReceiptCleanup(workerCtx, a.repo, a.log) })
+	workers.Go(func() { runReceiptCleanup(workerCtx, a.repo, a.log, a.historyRetention) })
 	workers.Go(func() { reconcile(workerCtx, a.lifecycle, a.log) })
 	if len(a.kafkaBrokers) != 0 {
 		workers.Go(func() { kafka.Run(workerCtx, a.kafkaBrokers, a.lifecycle, a.log) })
 	} else {
 		a.log.Warn("delivery Kafka lifecycle consumer disabled because DELIVERY_KAFKA_BROKERS is empty")
 	}
+	drainTimeout := a.shutdownTimeout / 2
 	defer func() {
 		stopWorkers()
-		workers.Wait()
+		if err := lifecycle.WaitWorkers(&workers, drainTimeout); err != nil {
+			a.log.Error("delivery background workers shutdown deadline exceeded", zap.Duration("timeout", drainTimeout))
+			runErr = errors.Join(runErr, err)
+		}
 	}()
 
 	a.acceptingRequests.Store(true)
@@ -96,7 +95,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		a.acceptingRequests.Store(false)
 		a.signalShutdown()
 
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.shutdownTimeout)
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 		defer cancel()
 
 		err := a.server.Shutdown(shutdownCtx)
@@ -126,11 +125,13 @@ func (a *App) signalShutdown() {
 	})
 }
 
-func (a *App) closeResources() {
+func (a *App) closeResources() error {
+	var err error
 	if a.content != nil {
-		_ = a.content.Close()
+		err = a.content.Close()
 	}
 	if a.pool != nil {
 		a.pool.Close()
 	}
+	return err
 }

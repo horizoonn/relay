@@ -11,11 +11,11 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	deliverypg "github.com/horizoonn/relay/delivery/internal/repository/postgres"
@@ -48,17 +48,13 @@ func (b *blockCommit) ApplyDeletion(
 }
 
 func TestKafkaDeletionReplaysAfterInterruptedCommit(t *testing.T) {
-	dsn, broker := os.Getenv("RELAY_DELIVERY_TEST_DATABASE_URL"), os.Getenv("RELAY_DELIVERY_TEST_KAFKA_BROKERS")
-	if dsn == "" || broker == "" {
-		t.Fatal("Delivery database and Kafka test addresses are required")
+	broker := os.Getenv("RELAY_DELIVERY_TEST_KAFKA_BROKERS")
+	if broker == "" {
+		t.Fatal("RELAY_DELIVERY_TEST_KAFKA_BROKERS is required")
 	}
+	pool := testutil.OpenPool(t, "RELAY_DELIVERY_TEST_DATABASE_URL")
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
 	tx := postgres.NewTxManager(pool)
 	repo := deliverypg.NewRepository(tx.Executor, 5*time.Second)
 	observer := &blockCommit{

@@ -1,5 +1,6 @@
 services:
   delivery:
+    stop_grace_period: 35s
     profiles: [delivery]
     build:
       context: ../../..

@@ -4,10 +4,7 @@ package component
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +15,7 @@ import (
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	deliverypg "github.com/horizoonn/relay/delivery/internal/repository/postgres"
 	deliveryhttp "github.com/horizoonn/relay/delivery/internal/transport/http/deliveryv1"
@@ -32,20 +30,6 @@ type httpFixture struct {
 	handler http.Handler
 }
 
-func openTestPool(ctx context.Context, t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	dsn := os.Getenv("RELAY_DELIVERY_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("RELAY_DELIVERY_TEST_DATABASE_URL is required")
-	}
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
 func cleanupOwner(t *testing.T, pool *pgxpool.Pool, ownerID uuid.UUID) {
 	t.Helper()
 	t.Cleanup(func() {
@@ -57,27 +41,16 @@ func cleanupOwner(t *testing.T, pool *pgxpool.Pool, ownerID uuid.UUID) {
 	})
 }
 
-func newHTTPFixture(ctx context.Context, t *testing.T) httpFixture {
+func newHTTPFixture(t *testing.T, shutdown <-chan struct{}) httpFixture {
 	t.Helper()
-	pool := openTestPool(ctx, t)
+	pool := testutil.OpenPool(t, "RELAY_DELIVERY_TEST_DATABASE_URL")
 	tx := postgres.NewTxManager(pool)
 	repo := deliverypg.NewRepository(tx.Executor, 5*time.Second)
 	service := delivery.NewService(repo, nil, tx)
 
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer, err := accessjwt.NewIssuer("test", private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := accessjwt.NewVerifier(map[string]ed25519.PublicKey{"test": public})
-	if err != nil {
-		t.Fatal(err)
-	}
+	issuer, verifier := testutil.NewAccessJWT(t, "test")
 	handler, err := deliveryhttp.NewServer(
-		ctx.Done(),
+		shutdown,
 		service,
 		verifier,
 		"https://relay.example",

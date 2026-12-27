@@ -35,6 +35,7 @@ func (tx acknowledgementTransaction) WithinTransaction(ctx context.Context, work
 }
 
 func TestAckObservesFirstCommittedTransition(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	repo := &acknowledgementRepository{
 		record: domain.Delivery{

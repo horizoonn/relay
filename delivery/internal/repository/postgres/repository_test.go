@@ -11,6 +11,7 @@ import (
 )
 
 func TestLockMethodsRequireTransaction(t *testing.T) {
+	t.Parallel()
 	repo := NewRepository(func(context.Context) platformpg.Executor { return nil }, time.Second)
 	ctx := t.Context()
 

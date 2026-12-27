@@ -10,6 +10,8 @@ import (
 	"github.com/horizoonn/relay/platform/pkg/configval"
 	"github.com/horizoonn/relay/platform/pkg/logger"
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+
+	"github.com/horizoonn/relay/delivery/internal/domain"
 )
 
 const (
@@ -25,6 +27,7 @@ type Config struct {
 	Postgres             postgres.Config
 	Address              string            `env:"HTTP_ADDR" envDefault:":8080"`
 	MetricsAddress       string            `env:"METRICS_ADDR"`
+	HistoryRetention     time.Duration     `env:"HISTORY_RETENTION" envDefault:"0s"`
 	ShutdownTimeout      time.Duration     `env:"SHUTDOWN_TIMEOUT" envDefault:"5s"`
 	Origin               string            `env:"ALLOWED_ORIGIN,required,notEmpty"`
 	PublicKeys           map[string]string `env:"ACCESS_PUBLIC_KEY_FILES,required,notEmpty" envSeparator:"," envKeyValSeparator:"="`
@@ -47,6 +50,9 @@ func Load() (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if c.HistoryRetention != 0 && c.HistoryRetention < domain.ReceiptLifetime {
+		return errors.New("delivery history retention must be zero or at least the send receipt lifetime")
+	}
 	if err := c.Postgres.Validate(); err != nil {
 		return err
 	}

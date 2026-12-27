@@ -13,6 +13,7 @@ import (
 )
 
 func TestInboxCursorBindsOwnerClientAndAnchor(t *testing.T) {
+	t.Parallel()
 	codec, err := newCursorCodec(strings.Repeat("k", 32))
 	if err != nil {
 		t.Fatal(err)
