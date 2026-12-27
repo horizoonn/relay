@@ -1,0 +1,91 @@
+version: "3"
+
+tasks:
+  tools:go-install:
+    internal: true
+    cmds:
+      - mkdir -p "{{.BIN_DIR}}"
+      - |
+        if [ ! -x "{{.BIN_DIR}}/{{.BIN}}" ] ||
+          [ "$(go version -m "{{.BIN_DIR}}/{{.BIN}}" 2>/dev/null |
+            awk '$1 == "mod" && $2 == "{{.MOD}}" { print $3 }')" != "{{.VER}}" ]; then
+          GOBIN="{{.BIN_DIR}}" go install "{{.PKG}}@{{.VER}}"
+        fi
+
+  tools:golangci-lint:
+    cmds:
+      - task: tools:go-install
+        vars:
+          BIN: golangci-lint
+          MOD: github.com/golangci/golangci-lint/v2
+          PKG: github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+          VER: "{{.GOLANGCI_LINT_VERSION}}"
+
+  tools:buf:
+    cmds:
+      - task: tools:go-install
+        vars:
+          BIN: buf
+          MOD: github.com/bufbuild/buf
+          PKG: github.com/bufbuild/buf/cmd/buf
+          VER: "{{.BUF_VERSION}}"
+
+  tools:protoc-plugins:
+    cmds:
+      - task: tools:go-install
+        vars:
+          BIN: protoc-gen-go
+          MOD: google.golang.org/protobuf
+          PKG: google.golang.org/protobuf/cmd/protoc-gen-go
+          VER: "{{.PROTOC_GEN_GO_VERSION}}"
+      - task: tools:go-install
+        vars:
+          BIN: protoc-gen-go-grpc
+          MOD: google.golang.org/grpc/cmd/protoc-gen-go-grpc
+          PKG: google.golang.org/grpc/cmd/protoc-gen-go-grpc
+          VER: "{{.PROTOC_GEN_GO_GRPC_VERSION}}"
+
+  tools:actionlint:
+    cmds:
+      - task: tools:go-install
+        vars:
+          BIN: actionlint
+          MOD: github.com/rhysd/actionlint
+          PKG: github.com/rhysd/actionlint/cmd/actionlint
+          VER: "{{.ACTIONLINT_VERSION}}"
+
+  tools:govulncheck:
+    cmds:
+      - task: tools:go-install
+        vars:
+          BIN: govulncheck
+          MOD: golang.org/x/vuln
+          PKG: golang.org/x/vuln/cmd/govulncheck
+          VER: "{{.GOVULNCHECK_VERSION}}"
+
+  tools:ogen:
+    cmds:
+      - task: tools:go-install
+        vars:
+          BIN: ogen
+          MOD: github.com/ogen-go/ogen
+          PKG: github.com/ogen-go/ogen/cmd/ogen
+          VER: "{{.OGEN_VERSION}}"
+
+  tools:yq:
+    cmds:
+      - task: tools:go-install
+        vars:
+          BIN: yq
+          MOD: github.com/mikefarah/yq/v4
+          PKG: github.com/mikefarah/yq/v4
+          VER: "{{.YQ_VERSION}}"
+
+  tools:redocly:
+    cmds:
+      - |
+        pinned_version=$(node -p 'require("./package.json").devDependencies["@redocly/cli"]')
+        if [ ! -x "{{.REDOCLY}}" ] ||
+          [ "$(node -p 'require("./node_modules/@redocly/cli/package.json").version' 2>/dev/null)" != "$pinned_version" ]; then
+          npm ci --ignore-scripts
+        fi

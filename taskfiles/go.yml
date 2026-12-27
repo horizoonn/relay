@@ -1,0 +1,282 @@
+version: "3"
+
+tasks:
+  go:each:
+    internal: true
+    env:
+      GOWORK: "off"
+    cmds:
+      - |
+        set -e
+        ERR=0
+        for mod in {{.MODULES}}; do
+        {{- if .LABEL}}
+          echo "{{.LABEL}} $mod"
+        {{- end}}
+          (cd "$mod" && {{.CMD}}){{if eq .CONTINUE_ON_ERROR "true"}} || ERR=1{{end}}
+        done
+        exit $ERR
+
+  lint:workflows:
+    desc: Lint GitHub Actions workflow files with actionlint
+    deps: [tools:actionlint]
+    cmds:
+      - '"{{.ACTIONLINT}}"'
+
+  fmt:
+    desc: Format all Go modules
+    deps: [openapi:codegen, tools:golangci-lint]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Formatting
+          CMD: '"{{.GOLANGCI_LINT}}" fmt --config="../.golangci.yml" ./...'
+
+  fmt:check:
+    desc: Check formatting without generating or rewriting sources
+    deps: [tools:golangci-lint]
+    cmds:
+      - task: go:each
+        vars:
+          CMD: '"{{.GOLANGCI_LINT}}" fmt --diff --config="../.golangci.yml" ./...'
+
+  lint:
+    desc: Lint all Go modules
+    deps: [openapi:codegen, tools:golangci-lint]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Linting
+          CONTINUE_ON_ERROR: "true"
+          CMD: '"{{.GOLANGCI_LINT}}" run --config="../.golangci.yml" ./...'
+
+  vet:
+    desc: Run go vet in all Go modules including build-tagged tests
+    deps: [openapi:codegen]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Vetting
+          CMD: go vet ./...
+      - task: vet:tags
+
+  vet:tags:
+    desc: Vet build-tagged integration, component, workflow and perf tests
+    cmds:
+      - |
+        set -e
+        for mod in content delivery identity processing; do
+          echo "Vetting $mod (integration, component)"
+          (cd "$mod" && GOWORK=off go vet -tags=integration ./tests/integration/...)
+          (cd "$mod" && GOWORK=off go vet -tags=component ./tests/component/...)
+        done
+        echo "Vetting content (workflow, publicfetch, searchperf)"
+        (cd content && GOWORK=off go vet -tags=component,workflow ./tests/component/...)
+        (cd content && GOWORK=off go vet -tags=component,workflow,publicfetch ./tests/component/...)
+        (cd content && GOWORK=off go vet -tags=integration,searchperf ./tests/integration/...)
+
+  test:
+    desc: Run unit tests in all Go modules
+    deps: [openapi:codegen]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Testing
+          CONTINUE_ON_ERROR: "true"
+          CMD: go test ./...
+
+  test:race:
+    desc: Run race-enabled unit tests in all Go modules
+    deps: [openapi:codegen]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Race testing
+          CMD: go test -race -shuffle=on ./...
+
+  build:
+    desc: Build all Go modules
+    deps: [openapi:codegen]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Building
+          CMD: go build ./...
+
+  deps:tidy:
+    desc: Run go mod tidy for all modules
+    deps: [openapi:codegen]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Tidying
+          CMD: go mod tidy
+
+  deps:check:
+    desc: Check whether Go module metadata is tidy
+    deps: [openapi:codegen]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Checking dependencies in
+          CMD: go mod tidy -diff
+
+  vuln:
+    desc: Scan all Go modules for known vulnerabilities
+    deps: [openapi:codegen, tools:govulncheck]
+    cmds:
+      - task: go:each
+        vars:
+          LABEL: Scanning
+          CMD: '"{{.GOVULNCHECK}}" ./...'
+
+  test:integration:
+    desc: Run integration tests for SERVICE=content|identity|processing|delivery (default content)
+    vars:
+      SERVICE: '{{.SERVICE | default "content"}}'
+    preconditions:
+      - sh: |
+          case "{{.SERVICE}}" in
+            content) test -n "${RELAY_CONTENT_TEST_DATABASE_URL:-}" ;;
+            delivery) test -n "${RELAY_DELIVERY_TEST_DATABASE_URL:-}" ;;
+            identity) test -n "${RELAY_IDENTITY_TEST_DATABASE_URL:-}" ;;
+            processing) test -n "${RELAY_PROCESSING_TEST_DATABASE_URL:-}" ;;
+            *) exit 1 ;;
+          esac
+        msg: "Choose SERVICE=content|identity|processing|delivery and set its RELAY_*_TEST_DATABASE_URL"
+    cmds:
+      - |
+        case "{{.SERVICE}}" in
+          content|identity|delivery) task openapi:codegen ;;
+        esac
+      - cd {{.SERVICE}} && GOWORK=off go test -race -tags=integration -count=1 ./tests/integration/...
+
+  test:component:
+    desc: Run component tests for SERVICE=content|identity|processing|delivery (default content)
+    vars:
+      SERVICE: '{{.SERVICE | default "content"}}'
+      TAGS: '{{.TAGS | default "component"}}'
+      RUN: '{{.RUN | default "."}}'
+    preconditions:
+      - sh: |
+          case "{{.SERVICE}}" in
+            content) test -n "${RELAY_CONTENT_TEST_DATABASE_URL:-}" ;;
+            delivery) test -n "${RELAY_DELIVERY_TEST_DATABASE_URL:-}" && test -n "${RELAY_DELIVERY_TEST_KAFKA_BROKERS:-}" ;;
+            identity) test -n "${RELAY_IDENTITY_TEST_DATABASE_URL:-}" ;;
+            processing) test -n "${RELAY_PROCESSING_TEST_DATABASE_URL:-}" && test -n "${RELAY_PROCESSING_TEST_KAFKA_BROKERS:-}" ;;
+            *) exit 1 ;;
+          esac
+        msg: "Choose SERVICE=content|identity|processing|delivery and set its RELAY_*_TEST_DATABASE_URL; Processing and Delivery also need their Kafka address"
+    cmds:
+      - |
+        case "{{.SERVICE}}" in
+          content|identity|delivery) task openapi:codegen ;;
+        esac
+      - cd {{.SERVICE}} && GOWORK=off go test -race -tags={{.TAGS}} -run '{{.RUN}}' -count=1 ./tests/component/...
+
+  test:search:perf:
+    desc: Measure Content Search latency and PostgreSQL plans on 100k items
+    deps: [openapi:codegen]
+    preconditions:
+      - sh: test -n "${RELAY_CONTENT_TEST_DATABASE_URL:-}"
+        msg: "Set RELAY_CONTENT_TEST_DATABASE_URL to an isolated migrated PostgreSQL 18 Content database"
+      - sh: test -n "${RELAY_CONTENT_TEST_MIGRATOR_DATABASE_URL:-}"
+        msg: "Set RELAY_CONTENT_TEST_MIGRATOR_DATABASE_URL to the migrator role for the same database"
+    cmds:
+      - >-
+        cd content && GOWORK=off go test -tags=integration,searchperf
+        -run '^TestSearchPerformance$' -count=1 -v -timeout=15m ./tests/integration/...
+
+  contracts:lint:
+    desc: Lint all machine-readable contracts
+    cmds:
+      - task: proto:lint
+      - task: openapi:lint
+
+  proto:lint:
+    desc: Lint protobuf contracts
+    deps: [tools:buf]
+    cmds:
+      - '"{{.BUF}}" lint shared/proto'
+
+  proto:generate:
+    desc: Generate Go code from protobuf contracts
+    deps: [tools:buf, tools:protoc-plugins]
+    cmds:
+      - (cd shared/proto && "{{.BUF}}" generate --template buf.gen.yml)
+
+  proto:deps:
+    desc: Explicitly update pinned protobuf dependencies
+    deps: [tools:buf]
+    cmds:
+      - (cd shared/proto && "{{.BUF}}" dep update)
+
+  proto:breaking:
+    desc: Check protobuf compatibility against main
+    deps: [tools:buf]
+    cmds:
+      - |
+        baseline_ref=refs/remotes/origin/main
+        if ! git rev-parse --verify --quiet "$baseline_ref^{commit}" >/dev/null; then
+          baseline_ref=refs/heads/main
+        fi
+        baseline=$(git rev-parse --verify "$baseline_ref^{commit}") || {
+          echo "Missing main branch for protobuf breaking check" >&2
+          exit 1
+        }
+        if ! git ls-tree -r --name-only "$baseline" -- shared/proto | grep -q '\.proto$'; then
+          echo "No protobuf contracts in main; skipping breaking check"
+          exit 0
+        fi
+        "{{.BUF}}" breaking shared/proto --against ".git#ref=$baseline,subdir=shared/proto"
+
+  openapi:lint:
+    desc: Lint OpenAPI source contracts
+    deps: [tools:redocly]
+    cmds:
+      - for: [content, identity, delivery]
+        cmd: '"{{.REDOCLY}}" lint "{{.ROOT_DIR}}/shared/api/{{.ITEM}}/v1/{{.ITEM}}.openapi.yaml"'
+
+  openapi:bundle:
+    desc: Bundle OpenAPI source contracts for generation and distribution
+    deps: [tools:redocly]
+    cmds:
+      - mkdir -p "{{.ROOT_DIR}}/shared/api/bundles"
+      - for: [content, identity, delivery]
+        cmd: '"{{.REDOCLY}}" bundle "{{.ROOT_DIR}}/shared/api/{{.ITEM}}/v1/{{.ITEM}}.openapi.yaml" --output "{{.ROOT_DIR}}/shared/api/bundles/{{.ITEM}}.openapi.v1.bundle.yaml"'
+
+  openapi:generate:
+    desc: Generate Go code from bundled OpenAPI contracts
+    cmds:
+      - task: openapi:bundle
+      - task: openapi:codegen
+
+  openapi:codegen:
+    desc: Generate Go code from the committed OpenAPI bundle
+    deps: [tools:ogen, tools:yq]
+    sources:
+      - shared/api/bundles/content.openapi.v1.bundle.yaml
+      - shared/api/bundles/identity.openapi.v1.bundle.yaml
+      - shared/api/bundles/delivery.openapi.v1.bundle.yaml
+    generates:
+      - shared/pkg/openapi/content/v1/oas_server_gen.go
+      - shared/pkg/openapi/identity/v1/oas_server_gen.go
+      - shared/pkg/openapi/delivery/v1/oas_server_gen.go
+    cmds:
+      - |
+        set -e
+        for svc in content identity delivery; do
+          bundle="{{.ROOT_DIR}}/shared/api/bundles/$svc.openapi.v1.bundle.yaml"
+          target=$("{{.YQ}}" e '."x-ogen".target' "$bundle")
+          package=$("{{.YQ}}" e '."x-ogen".package' "$bundle")
+          if [ -z "$target" ] || [ "$target" = "null" ] || [ -z "$package" ] || [ "$package" = "null" ]; then
+            echo "Missing x-ogen target/package in $bundle" >&2
+            exit 1
+          fi
+          case "$target" in
+            /*) ;;
+            *) target="{{.ROOT_DIR}}/${target#./}" ;;
+          esac
+          mkdir -p "$target"
+          (cd "$target" && "{{.OGEN}}" --target . --package "$package" --clean "$bundle")
+        done

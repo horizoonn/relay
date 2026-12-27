@@ -216,7 +216,7 @@ def main(publicfetch):
         try:
             compose("config", "--quiet")
             print("Building and starting the canonical Processing Compose workflow", flush=True)
-            run(["task", "workflow:up", "COMPOSE=" + shlex.join(base)], cwd=ROOT, env=env)
+            run(["task", "workflow:up", "WORKFLOW_COMPOSE=" + shlex.join(base)], cwd=ROOT, env=env)
             identifier = compose("ps", "-q", "processing")
             container = json.loads(run(["docker", "inspect", identifier]))[0]
             host = container["HostConfig"]

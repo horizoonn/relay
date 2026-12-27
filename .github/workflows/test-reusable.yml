@@ -119,6 +119,7 @@ jobs:
             deploy
             compose.yml
             Taskfile.yml
+            taskfiles
             go.work
             go.work.sum
             .dockerignore
