@@ -30,7 +30,7 @@ func TestCaptureURLReplay(t *testing.T) {
 		Keep:           true,
 	}
 
-	created, err := service.Capture(context.Background(), command)
+	created, err := service.Capture(t.Context(), command)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestCaptureURLReplay(t *testing.T) {
 	tx.items[item.ID()] = item
 
 	now = now.Add(time.Hour)
-	reused, err := service.Capture(context.Background(), Command{
+	reused, err := service.Capture(t.Context(), Command{
 		OwnerID:        testOwnerID,
 		IdempotencyKey: "second",
 		SourceType:     domain.SourceURL,
@@ -74,7 +74,7 @@ func TestCaptureURLReplay(t *testing.T) {
 
 	delete(tx.items, created.ItemID)
 	now = now.Add(time.Hour)
-	replay, err := service.Capture(context.Background(), command)
+	replay, err := service.Capture(t.Context(), command)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,12 +94,12 @@ func TestCaptureText(t *testing.T) {
 		SourceType:     domain.SourceText,
 		Text:           "  same text  ",
 	}
-	first, err := service.Capture(context.Background(), command)
+	first, err := service.Capture(t.Context(), command)
 	if err != nil {
 		t.Fatal(err)
 	}
 	command.IdempotencyKey = "second key"
-	second, err := service.Capture(context.Background(), command)
+	second, err := service.Capture(t.Context(), command)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,12 +123,12 @@ func TestCaptureKeyConflict(t *testing.T) {
 		SourceType:     domain.SourceURL,
 		URL:            "HTTPS://EXAMPLE.COM",
 	}
-	first, err := service.Capture(context.Background(), command)
+	first, err := service.Capture(t.Context(), command)
 	if err != nil {
 		t.Fatal(err)
 	}
 	command.URL = "https://example.com/"
-	if _, err := service.Capture(context.Background(), command); !errors.Is(err, ErrIdempotencyKeyReused) {
+	if _, err := service.Capture(t.Context(), command); !errors.Is(err, ErrIdempotencyKeyReused) {
 		t.Fatalf("error = %v, want %v", err, ErrIdempotencyKeyReused)
 	}
 	if len(tx.items) != 1 || tx.items[first.ItemID].LastCapturedAt() != now {
@@ -162,7 +162,7 @@ func TestCaptureRollback(t *testing.T) {
 			tx.failComplete = tt.failComplete
 			now := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
 			service := testService(tx, &now)
-			_, err := service.Capture(context.Background(), Command{
+			_, err := service.Capture(t.Context(), Command{
 				OwnerID:        testOwnerID,
 				IdempotencyKey: "key",
 				SourceType:     domain.SourceURL,
@@ -225,7 +225,7 @@ func TestCaptureInvalidCommand(t *testing.T) {
 			t.Parallel()
 			tx := newFakeTransactor()
 			now := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
-			_, err := testService(tx, &now).Capture(context.Background(), tt.command)
+			_, err := testService(tx, &now).Capture(t.Context(), tt.command)
 			if err == nil || tx.calls != 0 {
 				t.Fatalf("error = %v, transactions = %d", err, tx.calls)
 			}

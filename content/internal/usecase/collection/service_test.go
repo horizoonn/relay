@@ -41,7 +41,7 @@ func TestCollectionList(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			reader := &fakeReader{}
-			page, err := tt.call(NewService(reader), context.Background(), params)
+			page, err := tt.call(NewService(reader), t.Context(), params)
 			if err != nil {
 				t.Fatal(err)
 			}

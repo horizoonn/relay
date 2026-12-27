@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/content/internal/domain"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
@@ -24,10 +25,13 @@ func TestItemConstraints(t *testing.T) {
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	now := time.Now().UTC()
-	base := `INSERT INTO content.items
-		(id, owner_id, source_type, original_url, normalized_url, normalized_url_hash,
-		 source_text, review_status, created_at, updated_at, last_captured_at, later_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$9,$10)`
+	base := `
+		INSERT INTO content.items (
+			id, owner_id, source_type, original_url, normalized_url, normalized_url_hash,
+			source_text, review_status, created_at, updated_at, last_captured_at, later_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $9, $10)
+	`
 	for _, tc := range []struct {
 		name          string
 		sourceType    string
@@ -296,7 +300,7 @@ func TestConcurrentSameKeyCapture(t *testing.T) {
 			err,
 		}
 	}()
-	waitForLockWait(t, ctx, pool, pid)
+	testutil.WaitForBlocked(t, pool, pid)
 	unblock()
 	a, b := <-firstDone, <-secondDone
 	results := []capture.Result{a.value, b.value}

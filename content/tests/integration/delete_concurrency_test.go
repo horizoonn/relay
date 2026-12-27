@@ -10,9 +10,8 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/content/internal/domain"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
@@ -61,7 +60,7 @@ func TestDeleteConcurrentWithURLCapture(t *testing.T) {
 			captureErr,
 		}
 	}()
-	waitForLockWait(t, ctx, pool, deletePID)
+	testutil.WaitForBlocked(t, pool, deletePID)
 	releaseDelete()
 	if err := <-deleteResult; err != nil {
 		t.Fatal(err)
@@ -124,7 +123,7 @@ func TestDeleteConcurrentWithPatch(t *testing.T) {
 		})
 		patchResult <- patchErr
 	}()
-	waitForLockWait(t, ctx, pool, deletePID)
+	testutil.WaitForBlocked(t, pool, deletePID)
 	releaseDelete()
 	if err := <-deleteResult; err != nil {
 		t.Fatal(err)
@@ -201,38 +200,4 @@ func mustNormalizedURL(t *testing.T, raw string) string {
 		t.Fatal(err)
 	}
 	return normalized
-}
-
-func waitForLockWait(
-	t *testing.T,
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	deletePID int32,
-) {
-	t.Helper()
-	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var blocked bool
-		err := pool.QueryRow(deadline, `
-			SELECT EXISTS (
-				SELECT 1 FROM pg_stat_activity
-				WHERE datname = current_database() AND usename = current_user
-					AND wait_event_type = 'Lock'
-					AND $1::integer = ANY(pg_blocking_pids(pid))
-			)`, deletePID).Scan(&blocked)
-		if err != nil {
-			t.Fatalf("inspect PostgreSQL lock wait: %v", err)
-		}
-		if blocked {
-			return
-		}
-		select {
-		case <-ticker.C:
-		case <-deadline.Done():
-			t.Fatal("concurrent operation did not wait for the Delete transaction")
-		}
-	}
 }

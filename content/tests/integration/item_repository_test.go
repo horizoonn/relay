@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/content/internal/domain"
 	contentpg "github.com/horizoonn/relay/content/internal/repository/postgres"
@@ -122,7 +123,7 @@ func TestPatchOwnerScopeAndConcurrency(t *testing.T) {
 			patchErr,
 		}
 	}()
-	waitForLockWait(t, ctx, pool, pid)
+	testutil.WaitForBlocked(t, pool, pid)
 	unblock()
 	if patchErr := <-firstDone; patchErr != nil {
 		t.Fatal(patchErr)

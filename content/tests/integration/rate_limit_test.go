@@ -5,41 +5,19 @@ package integration
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
 
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/platform/pkg/ratelimit"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	contentlimit "github.com/horizoonn/relay/content/internal/ratelimit"
 )
-
-func rateLimitRedis(t *testing.T) *redis.Client {
-	t.Helper()
-	value := os.Getenv("RELAY_CONTENT_TEST_REDIS_URL")
-	if value == "" {
-		t.Fatal("RELAY_CONTENT_TEST_REDIS_URL must point to isolated Redis")
-	}
-	opts, err := redis.ParseURL(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts.MaxRetries = -1
-	opts.DialerRetries = 1
-	opts.ContextTimeoutEnabled = true
-	client := redis.NewClient(opts)
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.Ping(t.Context()).Err(); err != nil {
-		t.Fatal(err)
-	}
-	return client
-}
 
 func rateLimitRules() map[contentlimit.Scope]ratelimit.Rule {
 	rules := map[contentlimit.Scope]ratelimit.Rule{}
@@ -62,7 +40,13 @@ func TestContentRateLimitAcrossClients(t *testing.T) {
 	key, subject := uuid.NewV7().String(), uuid.NewV7().String()
 	clients := make([]*contentlimit.Limiter, 2)
 	for i := range clients {
-		limiter, err := contentlimit.NewLimiter(rateLimitRedis(t), []byte(key), time.Second, rateLimitRules(), zap.NewNop())
+		limiter, err := contentlimit.NewLimiter(
+			testutil.OpenRedis(t, "RELAY_CONTENT_TEST_REDIS_URL"),
+			[]byte(key),
+			time.Second,
+			rateLimitRules(),
+			zap.NewNop(),
+		)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +104,7 @@ func TestContentRateLimitFallbackIsBounded(t *testing.T) {
 		contentlimit.Search,
 	} {
 		t.Run(string(scope), func(t *testing.T) {
-			client := rateLimitRedis(t)
+			client := testutil.OpenRedis(t, "RELAY_CONTENT_TEST_REDIS_URL")
 			limiter, err := contentlimit.NewLimiter(
 				client,
 				[]byte(uuid.NewV7().String()),

@@ -9,10 +9,11 @@ import (
 )
 
 func summarySelectFrom(sortColumn string) string {
-	return `SELECT i.id, i.source_type, left(i.original_url, 513), left(i.source_text, 513), i.display_title,
-		i.kept_at, i.review_status, i.created_at, i.updated_at, i.last_captured_at,
-		` + sortColumn + ` AS sort_at,` + processingReadColumns + `
-	FROM content.items i` + processingReadJoins
+	return `
+		SELECT i.id, i.source_type, left(i.original_url, 513), left(i.source_text, 513), i.display_title,
+			i.kept_at, i.review_status, i.created_at, i.updated_at, i.last_captured_at,
+			` + sortColumn + ` AS sort_at,` + processingReadColumns + `
+		FROM content.items i` + processingReadJoins
 }
 
 func (r *Repository) ListRecent(

@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 	"uuid"
@@ -12,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	contentpg "github.com/horizoonn/relay/content/internal/repository/postgres"
 )
@@ -22,29 +22,11 @@ func newTestRepository(executor postgres.ExecutorFunc, timeout time.Duration) *c
 
 func testPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("RELAY_CONTENT_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("RELAY_CONTENT_TEST_DATABASE_URL must point to an isolated migrated Content database")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	cfg.MaxConns = max(cfg.MaxConns, 16)
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cancel()
-		pool.Close()
+	pool := testutil.OpenPool(t, "RELAY_CONTENT_TEST_DATABASE_URL", func(cfg *pgxpool.Config) {
+		cfg.MaxConns = max(cfg.MaxConns, 16)
 	})
-	if err := pool.Ping(ctx); err != nil {
-		t.Fatal(err)
-	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
 	return pool, ctx
 }
 

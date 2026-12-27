@@ -22,7 +22,7 @@ func TestSearchQuery(t *testing.T) {
 			ID:             uuid.New(),
 		},
 	}
-	page, err := NewService(repository).Search(context.Background(), params)
+	page, err := NewService(repository).Search(t.Context(), params)
 	if err != nil {
 		t.Fatal(err)
 	}

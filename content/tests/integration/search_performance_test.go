@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/content/internal/usecase/search"
 )
@@ -48,30 +49,16 @@ func (trace *searchQueryTrace) TraceQueryStart(
 func (*searchQueryTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestSearchPerformance(t *testing.T) {
-	dsn := os.Getenv("RELAY_CONTENT_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("RELAY_CONTENT_TEST_DATABASE_URL must point to an isolated migrated PostgreSQL 18 Content database")
-	}
 	maintenanceDSN := os.Getenv("RELAY_CONTENT_TEST_MIGRATOR_DATABASE_URL")
 	if maintenanceDSN == "" {
 		t.Fatal("RELAY_CONTENT_TEST_MIGRATOR_DATABASE_URL must use the migrator role for the same isolated database")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
-	defer cancel()
-	poolConfig, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
 	trace := &searchQueryTrace{}
-	poolConfig.ConnConfig.Tracer = trace
-	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(ctx); err != nil {
-		t.Fatal(err)
-	}
+	pool := testutil.OpenPool(t, "RELAY_CONTENT_TEST_DATABASE_URL", func(cfg *pgxpool.Config) {
+		cfg.ConnConfig.Tracer = trace
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
+	defer cancel()
 	owner := uuid.New()
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -94,9 +81,18 @@ func TestSearchPerformance(t *testing.T) {
 		return pool
 	}, 30*time.Second)
 	service := search.NewService(repo)
+	deep := search.Anchor{Tier: search.MatchTextSubstring}
+	if err := pool.QueryRow(ctx, `
+		SELECT id, last_captured_at FROM content.items
+		WHERE owner_id=$1 AND source_type='text'
+		ORDER BY last_captured_at DESC, id DESC OFFSET 39999 LIMIT 1`, owner,
+	).Scan(&deep.ID, &deep.LastCapturedAt); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name  string
 		query string
+		after *search.Anchor
 	}{
 		{
 			name:  "short title prefix",
@@ -104,7 +100,16 @@ func TestSearchPerformance(t *testing.T) {
 		},
 		{
 			name:  "text substring",
-			query: "backend",
+			query: "PostgreSQL",
+		},
+		{
+			name:  "deep text page",
+			query: "PostgreSQL",
+			after: &deep,
+		},
+		{
+			name:  "punctuation only",
+			query: "://",
 		},
 		{
 			name:  "URL substring",
@@ -116,37 +121,45 @@ func TestSearchPerformance(t *testing.T) {
 				OwnerID: owner,
 				Query:   tc.query,
 				Limit:   20,
+				After:   tc.after,
 			}
-			trace.mu.Lock()
-			trace.sql, trace.args, trace.armed = "", nil, true
-			trace.mu.Unlock()
-			page, queryErr := service.Search(ctx, params)
-			if queryErr != nil || len(page.Items) == 0 {
-				t.Fatalf("search fixture query %q: items=%d err=%v", tc.query, len(page.Items), queryErr)
-			}
-			logSearchPlan(t, ctx, pool, trace)
-			for range 5 {
-				if _, warmupErr := service.Search(ctx, params); warmupErr != nil {
-					t.Fatal(warmupErr)
-				}
-			}
-			samples := make([]time.Duration, 100)
-			for i := range samples {
-				started := time.Now()
-				if _, searchErr := service.Search(ctx, params); searchErr != nil {
-					t.Fatal(searchErr)
-				}
-				samples[i] = time.Since(started)
-			}
-			slices.Sort(samples)
-			p95, p99 := samples[94], samples[98]
-			t.Logf("rows=%d query=%q p95=%s p99=%s", searchPerformanceRows, tc.query, p95, p99)
-			if p95 > 500*time.Millisecond || p99 > 1500*time.Millisecond {
-				t.Errorf("Search exceeds the documented p95/p99 target on this database")
-			}
+			measureSearch(t, ctx, pool, trace, service, params, params.Limit)
 		})
 	}
 	t.Run("accepted body corpus", testAcceptedBodySearchPerformance)
+}
+
+func measureSearch(
+	t *testing.T, ctx context.Context, pool *pgxpool.Pool, trace *searchQueryTrace,
+	service *search.Service, params search.Params, matches int,
+) {
+	t.Helper()
+	run := func() {
+		page, err := service.Search(ctx, params)
+		if err != nil || len(page.Items) != matches {
+			t.Fatalf("query %q: items=%d want=%d err=%v", params.Query, len(page.Items), matches, err)
+		}
+	}
+	trace.mu.Lock()
+	trace.sql, trace.args, trace.armed = "", nil, true
+	trace.mu.Unlock()
+	run()
+	logSearchPlan(t, ctx, pool, trace)
+	for range 5 {
+		run()
+	}
+	samples := make([]time.Duration, 100)
+	for i := range samples {
+		started := time.Now()
+		run()
+		samples[i] = time.Since(started)
+	}
+	slices.Sort(samples)
+	p95, p99 := samples[94], samples[98]
+	t.Logf("query=%q deep=%t matches=%d p95=%s p99=%s", params.Query, params.After != nil, matches, p95, p99)
+	if p95 > 500*time.Millisecond || p99 > 1500*time.Millisecond {
+		t.Errorf("Search exceeds the documented p95/p99 target on this database")
+	}
 }
 
 func seedSearchPerformance(
@@ -221,26 +234,26 @@ func logSearchPlan(
 }
 
 func testAcceptedBodySearchPerformance(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	cfg, err := pgxpool.ParseConfig(os.Getenv("RELAY_CONTENT_TEST_DATABASE_URL"))
-	if err != nil {
-		t.Fatal("invalid database configuration")
-	}
 	trace := &searchQueryTrace{}
-	cfg.ConnConfig.Tracer = trace
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testutil.OpenPool(t, "RELAY_CONTENT_TEST_DATABASE_URL", func(cfg *pgxpool.Config) {
+		cfg.ConnConfig.Tracer = trace
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
 	owner := uuid.New()
 	cleanupOwner(t, pool, owner)
 	if _, err := pool.Exec(
 		ctx,
-		`INSERT INTO content.items(id,owner_id,source_type,original_url,normalized_url,normalized_url_hash,review_status,created_at,updated_at,last_captured_at)
- SELECT gen_random_uuid(),$1,'url',url,url,sha256(convert_to(url,'UTF8')),'none',now(),now(),now() FROM generate_series(1,1000)n
- CROSS JOIN LATERAL(SELECT 'https://example.com/search-body/'||n AS url) u`,
+		`
+			INSERT INTO content.items (
+				id, owner_id, source_type, original_url, normalized_url, normalized_url_hash,
+				review_status, created_at, updated_at, last_captured_at
+			)
+			SELECT gen_random_uuid(), $1, 'url', url, url, sha256(convert_to(url, 'UTF8')),
+				'none', now(), now(), now()
+			FROM generate_series(1, 1000) n
+			CROSS JOIN LATERAL (SELECT 'https://example.com/search-body/' || n AS url) u
+		`,
 		owner,
 	); err != nil {
 		t.Fatal(err)
@@ -249,8 +262,16 @@ func testAcceptedBodySearchPerformance(t *testing.T) {
 	started := time.Now()
 	if _, err := pool.Exec(
 		ctx,
-		`INSERT INTO content.item_enrichments(item_id,run_id,generation,result_id,title,description,plain_text,metadata_available,body_available,text_truncated,extractor_version,processed_at)
- SELECT id,gen_random_uuid(),1,gen_random_uuid(),'Saved card','Generic article',$2,true,true,false,'performance',now() FROM content.items WHERE owner_id=$1`,
+		`
+			INSERT INTO content.item_enrichments (
+				item_id, run_id, generation, result_id, title, description, plain_text,
+				metadata_available, body_available, text_truncated, extractor_version, processed_at
+			)
+			SELECT id, gen_random_uuid(), 1, gen_random_uuid(), 'Saved card', 'Generic article',
+				$2, true, true, false, 'performance', now()
+			FROM content.items
+			WHERE owner_id = $1
+		`,
 		owner,
 		body,
 	); err != nil {
@@ -269,37 +290,25 @@ func testAcceptedBodySearchPerformance(t *testing.T) {
 	}
 
 	repo := newTestRepository(func(context.Context) postgres.Executor { return pool }, 5*time.Second)
+	service := search.NewService(repo)
 	for _, tc := range []struct {
 		query   string
 		matches int
 	}{{
+		query:   "PostgreSQL",
+		matches: 0,
+	}, {
 		query:   "absentneedle",
 		matches: 0,
 	}, {
 		query:   "workers",
 		matches: 20,
 	}} {
-		trace.mu.Lock()
-		trace.armed = true
-		trace.mu.Unlock()
-		started = time.Now()
-		page, err := repo.Search(ctx, search.Params{
+		measureSearch(t, ctx, pool, trace, service, search.Params{
 			OwnerID: owner,
 			Query:   tc.query,
 			Limit:   20,
-		})
-		elapsed := time.Since(started)
-		if err != nil || len(page.Items) != tc.matches {
-			t.Fatal(tc.query, len(page.Items), err)
-		}
-		t.Logf(
-			"items=1000 accepted_body_bytes=%d query=%q matches=%d query_wall=%s repository_timeout=5s",
-			len(body),
-			tc.query,
-			len(page.Items),
-			elapsed,
-		)
-		logSearchPlan(t, ctx, pool, trace)
+		}, tc.matches)
 	}
 	var tableBytes, indexBytes int64
 	if err := pool.QueryRow(

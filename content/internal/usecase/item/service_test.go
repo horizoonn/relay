@@ -38,7 +38,7 @@ func TestPatchAndNoOp(t *testing.T) {
 			Value:   &title,
 		},
 	}
-	got, err := service.Patch(context.Background(), patch)
+	got, err := service.Patch(t.Context(), patch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestPatchAndNoOp(t *testing.T) {
 	}
 
 	now = now.Add(time.Hour)
-	again, err := service.Patch(context.Background(), patch)
+	again, err := service.Patch(t.Context(), patch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestPatchTitle(t *testing.T) {
 	service.now = func() time.Time { return item.CreatedAt().Add(time.Hour) }
 
 	keep := true
-	got, err := service.Patch(context.Background(), PatchCommand{
+	got, err := service.Patch(t.Context(), PatchCommand{
 		OwnerID: ownerID,
 		ItemID:  itemID,
 		Keep:    &keep,
@@ -91,7 +91,7 @@ func TestPatchTitle(t *testing.T) {
 	if got.DisplayTitle() != "Custom" {
 		t.Fatal("absent title cleared the override")
 	}
-	got, err = service.Patch(context.Background(), PatchCommand{
+	got, err = service.Patch(t.Context(), PatchCommand{
 		OwnerID: ownerID,
 		ItemID:  itemID,
 		DisplayTitle: TitlePatch{
@@ -113,7 +113,7 @@ func TestPatchInvalidTitle(t *testing.T) {
 	service.now = func() time.Time { return store.items[itemID].CreatedAt().Add(time.Hour) }
 	keep := true
 	invalidTitle := "   "
-	_, err := service.Patch(context.Background(), PatchCommand{
+	_, err := service.Patch(t.Context(), PatchCommand{
 		OwnerID: ownerID,
 		ItemID:  itemID,
 		Keep:    &keep,
@@ -170,7 +170,7 @@ func TestPatchInvalidCommand(t *testing.T) {
 			t.Parallel()
 			store := newFakeStore(t)
 			service := NewService(store, store, store)
-			_, err := service.Patch(context.Background(), tt.patch)
+			_, err := service.Patch(t.Context(), tt.patch)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tt.wantErr)
 			}
@@ -186,28 +186,28 @@ func TestGetDeleteOwnerScope(t *testing.T) {
 	store := newFakeStore(t)
 	service := NewService(store, store, store)
 	otherOwner := uuid.New()
-	if _, err := service.Get(context.Background(), otherOwner, itemID); !errors.Is(err, ErrItemNotFound) {
+	if _, err := service.Get(t.Context(), otherOwner, itemID); !errors.Is(err, ErrItemNotFound) {
 		t.Fatalf("foreign Get error = %v", err)
 	}
-	if err := service.Delete(context.Background(), DeleteCommand{
+	if err := service.Delete(t.Context(), DeleteCommand{
 		OwnerID: otherOwner,
 		ItemID:  itemID,
 	}); !errors.Is(err, ErrItemNotFound) {
 		t.Fatalf("foreign Delete error = %v", err)
 	}
-	if _, err := service.Get(context.Background(), ownerID, itemID); err != nil {
+	if _, err := service.Get(t.Context(), ownerID, itemID); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Delete(context.Background(), DeleteCommand{
+	if err := service.Delete(t.Context(), DeleteCommand{
 		OwnerID: ownerID,
 		ItemID:  itemID,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Get(context.Background(), ownerID, itemID); !errors.Is(err, ErrItemNotFound) {
+	if _, err := service.Get(t.Context(), ownerID, itemID); !errors.Is(err, ErrItemNotFound) {
 		t.Fatalf("deleted Get error = %v", err)
 	}
-	if err := service.Delete(context.Background(), DeleteCommand{
+	if err := service.Delete(t.Context(), DeleteCommand{
 		OwnerID: ownerID,
 		ItemID:  itemID,
 	}); !errors.Is(err, ErrItemNotFound) {

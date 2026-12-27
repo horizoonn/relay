@@ -17,9 +17,17 @@ func (r *Repository) ListDeliveryCards(
 	defer cancel()
 
 	const query = `
-		SELECT id, source_type, display_title
-		FROM content.items
-		WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND source_type IN ('url', 'text')
+		SELECT i.id, i.source_type, COALESCE(
+			i.display_title,
+			left(nullif(btrim(e.title), ''), 256),
+			CASE i.source_type
+				WHEN 'url' THEN left(split_part(i.normalized_url, '/', 3), 256)
+				WHEN 'text' THEN nullif(btrim(left(split_part(ltrim(left(i.source_text, 513), E' \t\r\n'), E'\n', 1), 120), E' \t\r'), '')
+			END
+		)
+		FROM content.items i
+		LEFT JOIN content.item_enrichments e ON e.item_id = i.id
+		WHERE i.owner_id = $1 AND i.id = ANY($2::uuid[]) AND i.source_type IN ('url', 'text')
 	`
 	rows, err := r.executor(ctx).Query(ctx, query, ownerID, ids)
 	if err != nil {

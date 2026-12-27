@@ -9,6 +9,9 @@ run:
   build-tags:
     - integration
     - component
+    - workflow
+    - publicfetch
+    - searchperf
 
 issues:
   max-issues-per-linter: 0

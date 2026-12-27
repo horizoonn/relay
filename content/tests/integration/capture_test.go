@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/content/internal/domain"
 	"github.com/horizoonn/relay/content/internal/usecase/capture"
@@ -70,7 +71,7 @@ func TestConcurrentURLCapture(t *testing.T) {
 			err,
 		}
 	}()
-	waitForLockWait(t, ctx, pool, pid)
+	testutil.WaitForBlocked(t, pool, pid)
 	unblock()
 	a, b := <-firstDone, <-secondDone
 	results := []capture.Result{a.value, b.value}

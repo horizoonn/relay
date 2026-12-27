@@ -58,8 +58,18 @@ func TestAppStartupAndProbes(t *testing.T) {
 	eventID, aggregateID := uuid.New(), uuid.New()
 	if _, seedErr := pool.Exec(
 		dbctx,
-		`INSERT INTO content.outbox(event_id,event_type,aggregate_id,event_version,payload,created_at,next_attempt_at,published_at)
- VALUES($1,'content.item.deleted.v1',$2,1,'{}',now()-interval '31 days',now()-interval '31 days',now()-interval '31 days')`,
+		`
+			INSERT INTO content.outbox (
+				event_id, event_type, aggregate_id, event_version, payload, created_at,
+				next_attempt_at, published_at
+			)
+			VALUES (
+				$1, 'content.item.deleted.v1', $2, 1, '{}',
+				now() - interval '31 days',
+				now() - interval '31 days',
+				now() - interval '31 days'
+			)
+		`,
 		eventID,
 		aggregateID,
 	); seedErr != nil {

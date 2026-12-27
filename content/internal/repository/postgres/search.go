@@ -24,19 +24,31 @@ func (r *Repository) Search(ctx context.Context, params search.Params) (search.P
 		afterID = params.After.ID
 	}
 
-	rows, err := r.executor(ctx).Query(
-		ctx,
-		searchItemsQuery,
+	query := searchFullQuery
+	args := []any{
 		params.OwnerID,
 		params.Query,
-		escaped+"%",
-		"%"+escaped+"%",
-		len([]rune(params.Query)) <= 2,
+		escaped + "%",
+		"%" + escaped + "%",
 		afterTier,
 		afterAt,
 		afterID,
-		params.Limit+1,
-	)
+		params.Limit + 1,
+	}
+	if len([]rune(params.Query)) <= 2 {
+		query = searchShortPrefixQuery
+		args = []any{
+			params.OwnerID,
+			params.Query,
+			escaped + "%",
+			afterTier,
+			afterAt,
+			afterID,
+			params.Limit + 1,
+		}
+	}
+
+	rows, err := r.executor(ctx).Query(ctx, query, args...)
 	if err != nil {
 		return search.Page{}, fmt.Errorf("query search items: %w", err)
 	}

@@ -17,6 +17,7 @@ import (
 )
 
 func TestTransactionalOperationsRejectAutocommit(t *testing.T) {
+	t.Parallel()
 	nilExec := func(context.Context) platformpg.Executor { return nil }
 	repo := contentpg.NewRepository(nilExec, time.Second)
 
