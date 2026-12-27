@@ -74,8 +74,13 @@ func (f *retentionFixture) seed(
 	old := f.now.Add(-retention.Period - time.Hour)
 	if _, err := f.pool.Exec(
 		ctx,
-		`INSERT INTO content.outbox(event_id,event_type,aggregate_id,event_version,payload,created_at,next_attempt_at,published_at)
- VALUES($1,'content.item.deleted.v1',$2,1,'{}',$3,$3,$4)`,
+		`
+			INSERT INTO content.outbox (
+				event_id, event_type, aggregate_id, event_version, payload, created_at,
+				next_attempt_at, published_at
+			)
+			VALUES ($1, 'content.item.deleted.v1', $2, 1, '{}', $3, $3, $4)
+		`,
 		uuid.New(),
 		id,
 		old,
@@ -110,8 +115,13 @@ func (f *retentionFixture) retry(t *testing.T, ctx context.Context, key string, 
 	t.Helper()
 	if _, err := f.pool.Exec(
 		ctx,
-		`INSERT INTO content.processing_retry_receipts(owner_id,idempotency_key,item_id,fingerprint_version,request_fingerprint,created_at,expires_at)
- VALUES($1,$2,$3,1,$4,$5,$6)`,
+		`
+			INSERT INTO content.processing_retry_receipts (
+				owner_id, idempotency_key, item_id, fingerprint_version, request_fingerprint,
+				created_at, expires_at
+			)
+			VALUES ($1, $2, $3, 1, $4, $5, $6)
+		`,
 		f.owner,
 		key,
 		uuid.New(),
@@ -281,8 +291,14 @@ func TestContentRetentionBatchesAreBounded(t *testing.T) {
 	f.ids = append(f.ids, id)
 	if _, err := f.pool.Exec(
 		ctx,
-		`INSERT INTO content.outbox(event_id,event_type,aggregate_id,event_version,payload,created_at,next_attempt_at,published_at)
- SELECT gen_random_uuid(),'content.item.deleted.v1',$1,n,'{}',$2,$2,$2 FROM generate_series(1,103)n`,
+		`
+			INSERT INTO content.outbox (
+				event_id, event_type, aggregate_id, event_version, payload, created_at,
+				next_attempt_at, published_at
+			)
+			SELECT gen_random_uuid(), 'content.item.deleted.v1', $1, n, '{}', $2, $2, $2
+			FROM generate_series(1, 103) n
+		`,
 		id,
 		old,
 	); err != nil {

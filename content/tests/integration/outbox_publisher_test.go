@@ -149,9 +149,23 @@ func TestOutboxSingleLeaderAndConnectionLoss(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	acquired, err = leader.WithOutboxLeadership(ctx, func(context.Context) error { return nil })
-	if err != nil || !acquired {
-		t.Fatal("leadership did not transfer", acquired, err)
+	transferCtx, cancelTransfer := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelTransfer()
+	retry := time.NewTicker(10 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		acquired, err = leader.WithOutboxLeadership(transferCtx, func(context.Context) error { return nil })
+		if err != nil {
+			t.Fatal("acquire leadership after cancellation:", err)
+		}
+		if acquired {
+			break
+		}
+		select {
+		case <-retry.C:
+		case <-transferCtx.Done():
+			t.Fatal("leadership did not transfer:", transferCtx.Err())
+		}
 	}
 	lost := make(chan struct{})
 	lostDone := make(chan error, 1)

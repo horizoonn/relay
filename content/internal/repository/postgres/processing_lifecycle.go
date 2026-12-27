@@ -27,8 +27,7 @@ func (r *Repository) NextItemEventVersion(
 	`
 	var version int64
 	if err := r.executor(ctx).QueryRow(ctx, query, ownerID, itemID).Scan(&version); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "22003" {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "22003" {
 			return 0, domain.ErrProcessingCounterExhausted
 		}
 		return 0, fmt.Errorf("increment item event version: %w", err)

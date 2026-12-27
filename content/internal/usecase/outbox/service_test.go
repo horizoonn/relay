@@ -97,6 +97,7 @@ func requestEvent(t *testing.T) usecase.OutboxEvent {
 }
 
 func TestPublishSeparatesAcknowledgedRetryAndPoison(t *testing.T) {
+	t.Parallel()
 	good, retry, poison := requestEvent(t), requestEvent(t), requestEvent(t)
 	poison.EventVersion++
 	store := newMemoryOutbox(good, retry, poison)
@@ -132,6 +133,7 @@ func TestPublishSeparatesAcknowledgedRetryAndPoison(t *testing.T) {
 }
 
 func TestAcknowledgedEventReplaysAfterFailedMark(t *testing.T) {
+	t.Parallel()
 	event := requestEvent(t)
 	store := newMemoryOutbox(event)
 	store.failMark = true
@@ -158,6 +160,7 @@ func TestAcknowledgedEventReplaysAfterFailedMark(t *testing.T) {
 }
 
 func TestLostLeadershipStopsBatchWithoutMarkOrRetry(t *testing.T) {
+	t.Parallel()
 	store := newMemoryOutbox(requestEvent(t), requestEvent(t))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -182,6 +185,7 @@ func TestLostLeadershipStopsBatchWithoutMarkOrRetry(t *testing.T) {
 }
 
 func TestClosedEventRoutingAndStoredIdentity(t *testing.T) {
+	t.Parallel()
 	e := requestEvent(t)
 	for _, mutate := range []func(*usecase.OutboxEvent){
 		func(e *usecase.OutboxEvent) { e.EventID = uuid.New() },

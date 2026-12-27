@@ -12,6 +12,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
@@ -75,6 +76,13 @@ func TestRepublishCadenceAndConcurrentClaim(t *testing.T) {
 	count, err = service.Batch(ctx, now.Add(republish.Interval-time.Microsecond))
 	if err != nil || count != 0 {
 		t.Fatal("republished inside cooldown", count, err)
+	}
+	count, err = service.Batch(ctx, now.Add(republish.Interval))
+	if err != nil || count != 0 {
+		t.Fatal("duplicate notification while previous publish is pending", count, err)
+	}
+	if _, err = f.pool.Exec(ctx, `UPDATE content.outbox SET published_at=$2 WHERE aggregate_id=$1`, f.item.ID(), now); err != nil {
+		t.Fatal(err)
 	}
 	count, err = service.Batch(ctx, now.Add(republish.Interval))
 	if err != nil || count != 1 {
@@ -199,7 +207,7 @@ func TestRepublishRechecksGenerationAfterItemLockWait(t *testing.T) {
 		}
 		done <- batchErr
 	}()
-	waitForLockWait(t, ctx, f.pool, pid)
+	testutil.WaitForBlocked(t, f.pool, pid)
 	unblock()
 	if err = <-writer; err != nil {
 		t.Fatal(err)
@@ -247,12 +255,28 @@ func TestRepublishSkipsItemDeletedDuringLockWait(t *testing.T) {
 		}
 		done <- batchErr
 	}()
-	waitForLockWait(t, ctx, f.pool, pid)
+	testutil.WaitForBlocked(t, f.pool, pid)
 	unblock()
 	if err := <-deleted; err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRepublishAfterQuarantine(t *testing.T) {
+	f, ctx := newProcessingRepositoryFixture(t)
+	seedRepublish(t, ctx, f)
+	service := republish.NewService(f.repo, f.tx)
+	now := f.now.Add(republish.Interval)
+	if count, err := service.Batch(ctx, now); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE content.outbox SET quarantined_at=$2, quarantine_reason='invalid_event' WHERE aggregate_id=$1`, f.item.ID(), now); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := service.Batch(ctx, now.Add(republish.Interval)); err != nil || count != 1 {
+		t.Fatal("quarantine blocked recovery", count, err)
 	}
 }

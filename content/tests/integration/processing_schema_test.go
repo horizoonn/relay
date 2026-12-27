@@ -49,10 +49,13 @@ func insertProcessingSchemaItem(
 	} else {
 		text = "existing text"
 	}
-	const query = `INSERT INTO content.items (
-        id, owner_id, source_type, original_url, normalized_url, normalized_url_hash,
-        source_text, review_status, created_at, updated_at, last_captured_at
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,'none',$8,$8,$8)`
+	const query = `
+		INSERT INTO content.items (
+			id, owner_id, source_type, original_url, normalized_url, normalized_url_hash,
+			source_text, review_status, created_at, updated_at, last_captured_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'none', $8, $8, $8)
+	`
 	if _, err := tx.Exec(ctx, query, id, owner, sourceType, originalURL, normalizedURL, hash, text, now); err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +94,10 @@ func insertPendingProcessingSchema(
 	generation int64,
 ) {
 	t.Helper()
-	const query = `INSERT INTO content.item_processing
-        (item_id, run_id, generation, state, requested_at)
-        VALUES ($1,$2,$3,'pending',$4)`
+	const query = `
+		INSERT INTO content.item_processing (item_id, run_id, generation, state, requested_at)
+		VALUES ($1, $2, $3, 'pending', $4)
+	`
 	if _, err := tx.Exec(ctx, query, itemID, runID, generation, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +110,13 @@ func insertAcceptedProcessingSchema(
 	itemID, runID uuid.UUID,
 ) {
 	t.Helper()
-	const query = `INSERT INTO content.item_enrichments (
-        item_id, run_id, generation, result_id, title, metadata_available,
-        body_available, text_truncated, extractor_version, processed_at
-    ) VALUES ($1,$2,1,$3,'Useful title',true,false,false,'readeck/2.1.2',$4)`
+	const query = `
+		INSERT INTO content.item_enrichments (
+			item_id, run_id, generation, result_id, title, metadata_available, body_available,
+			text_truncated, extractor_version, processed_at
+		)
+		VALUES ($1, $2, 1, $3, 'Useful title', true, false, false, 'readeck/2.1.2', $4)
+	`
 	if _, err := tx.Exec(ctx, query, itemID, runID, uuid.New(), time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +128,12 @@ func TestProcessingSchemaDoesNotCreateIntent(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			itemID := insertProcessingSchemaItem(t, ctx, tx, source)
 			var version, intents, events int64
-			const query = `SELECT event_version,
-                (SELECT count(*) FROM content.item_processing WHERE item_id=$1),
-                (SELECT count(*) FROM content.outbox WHERE aggregate_id=$1)
-                FROM content.items WHERE id=$1`
+			const query = `
+				SELECT event_version,
+					(SELECT count(*) FROM content.item_processing WHERE item_id = $1),
+					(SELECT count(*) FROM content.outbox WHERE aggregate_id = $1)
+				FROM content.items WHERE id = $1
+			`
 			if err := tx.QueryRow(ctx, query, itemID).Scan(&version, &intents, &events); err != nil {
 				t.Fatal(err)
 			}
@@ -152,22 +161,39 @@ func TestProcessingStateConstraints(t *testing.T) {
 	t.Run("run identity is unique", func(t *testing.T) {
 		other := insertProcessingSchemaItem(t, ctx, tx, "url")
 		expectProcessingSchemaConstraint(t, ctx, tx, "23505", "item_processing_run_id_key",
-			`INSERT INTO content.item_processing (item_id,run_id,generation,state,requested_at)
-            VALUES ($1,$2,1,'pending',$3)`, other, runID, time.Now().UTC())
+			`
+				INSERT INTO content.item_processing (item_id, run_id, generation, state, requested_at)
+				VALUES ($1, $2, 1, 'pending', $3)
+			`, other, runID, time.Now().UTC())
 	})
-	if _, err := tx.Exec(ctx, `UPDATE content.item_processing SET
-        state='processing', attempt_no=1, attempt_token=$2, attempt_phase='extract', started_at=$3
-        WHERE item_id=$1`, itemID, uuid.New(), time.Now().UTC()); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE content.item_processing
+		SET state = 'processing',
+			attempt_no = 1,
+			attempt_token = $2,
+			attempt_phase = 'extract',
+			started_at = $3
+		WHERE item_id = $1
+	`, itemID, uuid.New(), time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("processing requires phase", func(t *testing.T) {
 		expectProcessingSchemaConstraint(t, ctx, tx, "23514", "item_processing_state_shape_chk",
 			`UPDATE content.item_processing SET attempt_phase=NULL WHERE item_id=$1`, itemID)
 	})
-	if _, err := tx.Exec(ctx, `UPDATE content.item_processing SET
-        state='ready', attempt_no=2, attempt_token=$2, attempt_phase='deliver', outcome='ready',
-        result_id=$3, result_hash=$4, snapshot_decision='accepted', completed_at=$5
-        WHERE item_id=$1`, itemID, uuid.New(), uuid.New(), make([]byte, 32), time.Now().UTC()); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE content.item_processing
+		SET state = 'ready',
+			attempt_no = 2,
+			attempt_token = $2,
+			attempt_phase = 'deliver',
+			outcome = 'ready',
+			result_id = $3,
+			result_hash = $4,
+			snapshot_decision = 'accepted',
+			completed_at = $5
+		WHERE item_id = $1
+	`, itemID, uuid.New(), uuid.New(), make([]byte, 32), time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, set string }{
@@ -201,9 +227,14 @@ func TestProcessingStateConstraints(t *testing.T) {
 		expectProcessingSchemaConstraint(t, ctx, tx, "23514", "item_processing_limitations_chk",
 			`UPDATE content.item_processing SET limitations=ARRAY['unknown'] WHERE item_id=$1`, itemID)
 	})
-	if _, err := tx.Exec(ctx, `UPDATE content.item_processing SET
-        state='failed', outcome='failed', error_code='fetch_timeout', snapshot_decision='retained'
-        WHERE item_id=$1`, itemID); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE content.item_processing
+		SET state = 'failed',
+			outcome = 'failed',
+			error_code = 'fetch_timeout',
+			snapshot_decision = 'retained'
+		WHERE item_id = $1
+	`, itemID); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("failed requires error", func(t *testing.T) {
@@ -271,8 +302,12 @@ func TestProcessingSnapshotConstraints(t *testing.T) {
 		expectProcessingSchemaConstraint(t, ctx, tx, "23514", "item_enrichments_title_size_chk",
 			`UPDATE content.item_enrichments SET title=$2 WHERE item_id=$1`, itemID, strings.Repeat("я", 513))
 	})
-	if _, err := tx.Exec(ctx, `UPDATE content.item_enrichments SET
-        body_available=true, plain_text=$2 WHERE item_id=$1`, itemID, strings.Repeat("я", 131072)); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE content.item_enrichments
+		SET body_available = true,
+			plain_text = $2
+		WHERE item_id = $1
+	`, itemID, strings.Repeat("я", 131072)); err != nil {
 		t.Fatalf("256 KiB UTF-8 text rejected: %v", err)
 	}
 	t.Run("text limit counts UTF-8 bytes", func(t *testing.T) {
@@ -283,8 +318,12 @@ func TestProcessingSnapshotConstraints(t *testing.T) {
 		expectProcessingSchemaConstraint(t, ctx, tx, "23514", "item_enrichments_coverage_chk",
 			`UPDATE content.item_enrichments SET text_truncated=true WHERE item_id=$1`, itemID)
 	})
-	if _, err := tx.Exec(ctx, `UPDATE content.item_enrichments SET
-        text_truncated=true, limitations=ARRAY['text_truncated'] WHERE item_id=$1`, itemID); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE content.item_enrichments
+		SET text_truncated = true,
+			limitations = ARRAY['text_truncated']
+		WHERE item_id = $1
+	`, itemID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -295,16 +334,24 @@ func TestProcessingDeleteCascadesOnlyPayload(t *testing.T) {
 	insertPendingProcessingSchema(t, ctx, tx, itemID, runID, 2)
 	insertAcceptedProcessingSchema(t, ctx, tx, itemID, uuid.New())
 	now := time.Now().UTC()
-	if _, err := tx.Exec(ctx, `INSERT INTO content.outbox
-        (event_id,event_type,aggregate_id,event_version,payload,created_at,next_attempt_at)
-        VALUES ($1,'content.item.deleted.v1',$2,1,'{}',$3,$3)`, uuid.New(), itemID, now); err != nil {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO content.outbox (
+			event_id, event_type, aggregate_id, event_version, payload, created_at,
+			next_attempt_at
+		)
+		VALUES ($1, 'content.item.deleted.v1', $2, 1, '{}', $3, $3)
+	`, uuid.New(), itemID, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(
 		ctx,
-		`INSERT INTO content.processing_retry_receipts
-        (owner_id,idempotency_key,item_id,fingerprint_version,request_fingerprint,run_id,generation,outcome,http_status,created_at,expires_at)
-        VALUES ($1,'retry',$2,1,$3,$4,2,'coalesced',200,$5,$6)`,
+		`
+			INSERT INTO content.processing_retry_receipts (
+				owner_id, idempotency_key, item_id, fingerprint_version, request_fingerprint,
+				run_id, generation, outcome, http_status, created_at, expires_at
+			)
+			VALUES ($1, 'retry', $2, 1, $3, $4, 2, 'coalesced', 200, $5, $6)
+		`,
 		owner,
 		itemID,
 		make([]byte, 32),
@@ -314,20 +361,24 @@ func TestProcessingDeleteCascadesOnlyPayload(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO content.item_tombstones
-        (item_id,deleted_generation,event_version,deleted_at) VALUES ($1,3,1,$2)`, itemID, now); err != nil {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO content.item_tombstones (item_id, deleted_generation, event_version, deleted_at)
+		VALUES ($1, 3, 1, $2)
+	`, itemID, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM content.items WHERE id=$1`, itemID); err != nil {
 		t.Fatal(err)
 	}
 	var processing, enrichments, events, receipts, tombstones int64
-	const query = `SELECT
-        (SELECT count(*) FROM content.item_processing WHERE item_id=$1),
-        (SELECT count(*) FROM content.item_enrichments WHERE item_id=$1),
-        (SELECT count(*) FROM content.outbox WHERE aggregate_id=$1),
-        (SELECT count(*) FROM content.processing_retry_receipts WHERE item_id=$1),
-        (SELECT count(*) FROM content.item_tombstones WHERE item_id=$1)`
+	const query = `
+		SELECT
+			(SELECT count(*) FROM content.item_processing WHERE item_id = $1),
+			(SELECT count(*) FROM content.item_enrichments WHERE item_id = $1),
+			(SELECT count(*) FROM content.outbox WHERE aggregate_id = $1),
+			(SELECT count(*) FROM content.processing_retry_receipts WHERE item_id = $1),
+			(SELECT count(*) FROM content.item_tombstones WHERE item_id = $1)
+	`
 	if err := tx.QueryRow(ctx, query, itemID).Scan(&processing, &enrichments, &events, &receipts, &tombstones); err != nil {
 		t.Fatal(err)
 	}
@@ -351,8 +402,12 @@ func TestProcessingDeleteCascadesOnlyPayload(t *testing.T) {
 	})
 	t.Run("retry key is owner scoped", func(t *testing.T) {
 		expectProcessingSchemaConstraint(t, ctx, tx, "23505", "processing_retry_receipts_pkey",
-			`INSERT INTO content.processing_retry_receipts
-            (owner_id,idempotency_key,item_id,fingerprint_version,request_fingerprint,created_at,expires_at)
-            VALUES ($1,'retry',$2,1,$3,$4,$5)`, owner, itemID, make([]byte, 32), now, now.Add(24*time.Hour))
+			`
+				INSERT INTO content.processing_retry_receipts (
+					owner_id, idempotency_key, item_id, fingerprint_version, request_fingerprint,
+					created_at, expires_at
+				)
+				VALUES ($1, 'retry', $2, 1, $3, $4, $5)
+			`, owner, itemID, make([]byte, 32), now, now.Add(24*time.Hour))
 	})
 }

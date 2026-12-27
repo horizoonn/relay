@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
@@ -72,7 +73,7 @@ func TestProcessingRetryReceiptConcurrencyReplayAndExpiry(t *testing.T) {
 			return nil
 		})
 	}()
-	waitForLockWait(t, ctx, f.pool, pid)
+	testutil.WaitForBlocked(t, f.pool, pid)
 	unblock()
 	if err := <-firstDone; err != nil {
 		t.Fatal(err)

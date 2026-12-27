@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
+
 	"github.com/horizoonn/relay/content/internal/usecase/republish"
 )
 
@@ -25,13 +27,20 @@ func (r *Repository) ListDueRepublish(
 
 	const query = `
 		SELECT item_id, run_id, generation
-		FROM content.item_processing
+		FROM content.item_processing AS p
 		WHERE state IN ('pending', 'processing')
 			AND GREATEST(requested_at, last_republished_at) <= $1
+			AND NOT EXISTS (
+				SELECT 1 FROM content.outbox o
+				WHERE o.aggregate_id = p.item_id AND o.event_type = $3
+					AND o.published_at IS NULL AND o.quarantined_at IS NULL
+					AND o.payload->>'run_id' = p.run_id::text
+					AND o.payload->>'generation' = p.generation::text
+			)
 		ORDER BY GREATEST(requested_at, last_republished_at), item_id
 		LIMIT $2
 	`
-	rows, err := r.executor(ctx).Query(ctx, query, cutoff, limit)
+	rows, err := r.executor(ctx).Query(ctx, query, cutoff, limit, events.ProcessingRequestedType)
 	if err != nil {
 		return nil, fmt.Errorf("list due republish targets: %w", err)
 	}

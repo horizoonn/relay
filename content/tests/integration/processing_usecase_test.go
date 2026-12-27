@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
@@ -418,7 +419,7 @@ func TestDeleteUsecaseChecksCurrentIntentAfterLockWait(t *testing.T) {
 			ItemID:  f.item.ID(),
 		})
 	}()
-	waitForLockWait(t, ctx, f.pool, int32(conn.Conn().PgConn().PID()))
+	testutil.WaitForBlocked(t, f.pool, int32(conn.Conn().PgConn().PID()))
 	if commitErr := first.Commit(ctx); commitErr != nil {
 		t.Fatal(commitErr)
 	}

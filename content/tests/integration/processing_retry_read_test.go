@@ -10,6 +10,7 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
@@ -343,7 +344,7 @@ func TestConcurrentRetriesCreateOneRun(t *testing.T) {
 					}
 				}()
 			}
-			waitForLockWait(t, ctx, f.pool, firstPID)
+			testutil.WaitForBlocked(t, f.pool, firstPID)
 			close(release)
 			var runID uuid.UUID
 			started := 0

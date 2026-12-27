@@ -10,6 +10,7 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
@@ -317,7 +318,7 @@ func TestConcurrentApplyHasOneTerminalEffect(t *testing.T) {
 					err,
 				}
 			}()
-			waitForLockWait(t, ctx, f.pool, pid)
+			testutil.WaitForBlocked(t, f.pool, pid)
 			close(release)
 			if err := <-firstDone; err != nil {
 				t.Fatal(err)
@@ -398,7 +399,7 @@ func TestApplyChecksCurrentStateAfterRetryOrDeleteLockWait(t *testing.T) {
 					err,
 				}
 			}()
-			waitForLockWait(t, ctx, f.pool, pid)
+			testutil.WaitForBlocked(t, f.pool, pid)
 			close(release)
 			if err := <-transition; err != nil {
 				t.Fatal(err)

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
@@ -357,13 +358,15 @@ func TestProcessingRepositoryRollbackAllWrites(t *testing.T) {
 		t.Fatalf("rollback error: %v", err)
 	}
 	var version, intents, snapshots, outbox, receipts, tombstones int64
-	const query = `SELECT event_version,
-		(SELECT count(*) FROM content.item_processing WHERE item_id=$1),
-		(SELECT count(*) FROM content.item_enrichments WHERE item_id=$1),
-		(SELECT count(*) FROM content.outbox WHERE aggregate_id=$1),
-		(SELECT count(*) FROM content.processing_retry_receipts WHERE item_id=$1),
-		(SELECT count(*) FROM content.item_tombstones WHERE item_id=$1)
-		FROM content.items WHERE id=$1`
+	const query = `
+		SELECT event_version,
+			(SELECT count(*) FROM content.item_processing WHERE item_id = $1),
+			(SELECT count(*) FROM content.item_enrichments WHERE item_id = $1),
+			(SELECT count(*) FROM content.outbox WHERE aggregate_id = $1),
+			(SELECT count(*) FROM content.processing_retry_receipts WHERE item_id = $1),
+			(SELECT count(*) FROM content.item_tombstones WHERE item_id = $1)
+		FROM content.items WHERE id = $1
+	`
 	if err := f.pool.QueryRow(ctx, query, f.item.ID()).Scan(
 		&version,
 		&intents,
@@ -426,7 +429,7 @@ func TestProcessingRepositorySerializesAttempts(t *testing.T) {
 	go func() {
 		secondDone <- f.tx.WithinTransaction(ctx, func(ctx context.Context) error { return begin(ctx, 2) })
 	}()
-	waitForLockWait(t, ctx, f.pool, pid)
+	testutil.WaitForBlocked(t, f.pool, pid)
 	unblock()
 	if firstErr := <-firstDone; firstErr != nil {
 		t.Fatal(firstErr)

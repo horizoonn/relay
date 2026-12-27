@@ -38,6 +38,7 @@ func (s *observingOutbox) ListPendingOutbox(
 }
 
 func TestRepublishFailureStillProcessesOutbox(t *testing.T) {
+	t.Parallel()
 	store := &observingOutbox{}
 	w := NewOutbox(nil, outbox.NewService(store, nil), republish.NewService(failingRepublish{}, nil), zap.NewNop())
 	if err := w.publish(t.Context()); !errors.Is(err, context.Canceled) || !store.called {
