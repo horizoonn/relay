@@ -1,9 +1,11 @@
 package httpprobe
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -45,7 +47,7 @@ func ProbeReady(address string) bool {
 	defer cancel()
 
 	target := "http://" + net.JoinHostPort(host, port) + "/readyz"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil) //nolint:gosec // Health probe targets operator-configured listen address.
 	if err != nil {
 		return false
 	}
@@ -58,10 +60,17 @@ func ProbeReady(address string) bool {
 	}
 	defer client.CloseIdleConnections()
 
-	response, err := client.Do(req)
+	response, err := client.Do(req) //nolint:gosec // Health probe targets operator-configured listen address.
 	if err != nil {
 		return false
 	}
 	_ = response.Body.Close()
 	return response.StatusCode == http.StatusOK
+}
+
+func RunEnvCheck(envVar, defaultAddr string) int {
+	if ProbeReady(cmp.Or(os.Getenv(envVar), defaultAddr)) {
+		return 0
+	}
+	return 1
 }

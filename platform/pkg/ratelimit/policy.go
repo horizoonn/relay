@@ -9,14 +9,43 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
+
+	platformredis "github.com/horizoonn/relay/platform/pkg/redis"
 )
 
 type PolicyLimiter[Scope ~string] struct {
-	remote    *RedisLimiter
+	remote    *redisLimiter
 	rules     map[Scope]Rule
 	fallbacks map[Scope]*rate.Limiter
 	log       *zap.Logger
 	outageLog *rate.Limiter
+}
+
+func InitPolicyLimiter[Scope ~string](
+	ctx context.Context,
+	cfg platformredis.Config,
+	warnMessage string,
+	loadRules func() (map[Scope]Rule, error),
+	build func(*redis.Client, map[Scope]Rule) (*PolicyLimiter[Scope], error),
+	log *zap.Logger,
+) (*redis.Client, *PolicyLimiter[Scope], error) {
+	rules, err := loadRules()
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure rate limit rules: %w", err)
+	}
+	client, err := platformredis.ConnectAndPing(ctx, cfg, log, warnMessage)
+	if err != nil {
+		return nil, nil, err
+	}
+	limiter, err := build(client, rules)
+	if err != nil {
+		err = fmt.Errorf("create rate limiter: %w", err)
+		if closeErr := client.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close Redis after initialization failure: %w", closeErr))
+		}
+		return nil, nil, err
+	}
+	return client, limiter, nil
 }
 
 func NewPolicyLimiter[Scope ~string](
@@ -32,7 +61,7 @@ func NewPolicyLimiter[Scope ~string](
 	if log == nil {
 		return nil, errors.New("rate limiter logger is required")
 	}
-	remote, err := NewRedisLimiter(client, namespace, key, timeout)
+	remote, err := newRedisLimiter(client, namespace, key, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Redis rate limiter: %w", err)
 	}

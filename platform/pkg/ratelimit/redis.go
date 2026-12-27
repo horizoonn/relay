@@ -15,25 +15,25 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-type RedisLimiter struct {
+type redisLimiter struct {
 	remote    *redis_rate.Limiter
 	namespace string
 	key       []byte
 	timeout   time.Duration
 }
 
-func NewRedisLimiter(
+func newRedisLimiter(
 	client *redis.Client,
 	namespace string,
 	key []byte,
 	timeout time.Duration,
-) (*RedisLimiter, error) {
+) (*redisLimiter, error) {
 	if client == nil || namespace == "" || len(namespace) > 64 ||
 		strings.ContainsAny(namespace, "\x00 \r\n") || len(key) < 32 ||
 		timeout <= 0 || timeout > time.Second {
 		return nil, errors.New("invalid Redis rate limiter configuration")
 	}
-	return &RedisLimiter{
+	return &redisLimiter{
 		remote:    redis_rate.NewLimiter(client),
 		namespace: namespace,
 		key:       bytes.Clone(key),
@@ -41,7 +41,7 @@ func NewRedisLimiter(
 	}, nil
 }
 
-func (l *RedisLimiter) Allow(ctx context.Context, scope, subject string, rule Rule) error {
+func (l *redisLimiter) Allow(ctx context.Context, scope, subject string, rule Rule) error {
 	if scope == "" || strings.ContainsRune(scope, '\x00') || subject == "" {
 		return errors.New("invalid rate limit request")
 	}

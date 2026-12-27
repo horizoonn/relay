@@ -6,7 +6,11 @@ import (
 	"net/http"
 )
 
-const CSRFCookieName = "__Host-relay_csrf"
+const (
+	AccessCookieName  = "__Host-relay_access"
+	RefreshCookieName = "__Secure-relay_refresh"
+	CSRFCookieName    = "__Host-relay_csrf"
+)
 
 func ValidateCSRF(
 	r *http.Request,

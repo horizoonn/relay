@@ -21,7 +21,7 @@ func main() {
 
 func run(args []string, input io.Reader, output, diagnostic io.Writer) int {
 	if len(args) == 1 && args[0] == "health" {
-		return runHealth()
+		return httpprobe.RunEnvCheck("PROCESSING_HTTP_ADDR", ":8081")
 	}
 	if len(args) == 1 && args[0] == parserprocess.Mode {
 		if err := parserprocess.Serve(context.Background(), os.Getenv(parserprocess.FinalURLEnv), input, output); err != nil {
@@ -35,17 +35,6 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer) int {
 	}
 	_, _ = io.WriteString(diagnostic, "expected service mode, parser or health\n")
 	return 2
-}
-
-func runHealth() int {
-	address := os.Getenv("PROCESSING_HTTP_ADDR")
-	if address == "" {
-		address = ":8081"
-	}
-	if httpprobe.ProbeReady(address) {
-		return 0
-	}
-	return 1
 }
 
 func runService(diagnostic io.Writer) int {

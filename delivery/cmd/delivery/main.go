@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/horizoonn/relay/platform/pkg/httpprobe"
 	"github.com/horizoonn/relay/platform/pkg/logger"
 
 	"github.com/horizoonn/relay/delivery/internal/app"
@@ -19,7 +20,7 @@ func main() {
 
 func run() (exitCode int) {
 	if len(os.Args) == 2 && os.Args[1] == "health" {
-		return runHealth()
+		return httpprobe.RunEnvCheck("DELIVERY_HTTP_ADDR", ":8080")
 	}
 	cfg, err := config.Load()
 	if err != nil {

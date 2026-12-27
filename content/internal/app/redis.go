@@ -2,13 +2,11 @@ package app
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
-	platformredis "github.com/horizoonn/relay/platform/pkg/redis"
+	"github.com/horizoonn/relay/platform/pkg/ratelimit"
 
 	"github.com/horizoonn/relay/content/internal/config"
 	contentlimit "github.com/horizoonn/relay/content/internal/ratelimit"
@@ -20,30 +18,14 @@ func newRedisLimiter(
 	policies config.RateLimitConfig,
 	log *zap.Logger,
 ) (*redis.Client, *contentlimit.Limiter, error) {
-	client, err := platformredis.ConnectAndPing(
+	return ratelimit.InitPolicyLimiter(
 		ctx,
 		cfg,
-		log,
 		"Redis startup ping failed; Content can use local rate limits",
+		policies.Rules,
+		func(client *redis.Client, rules map[contentlimit.Scope]ratelimit.Rule) (*contentlimit.Limiter, error) {
+			return contentlimit.NewLimiter(client, []byte(policies.Key), cfg.Timeout, rules, log)
+		},
+		log,
 	)
-	if err != nil {
-		return nil, nil, err
-	}
-	rules, err := policies.Rules()
-	if err != nil {
-		err = fmt.Errorf("configure rate limit rules: %w", err)
-		if closeErr := client.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close Redis after initialization failure: %w", closeErr))
-		}
-		return nil, nil, err
-	}
-	limiter, err := contentlimit.NewLimiter(client, []byte(policies.Key), cfg.Timeout, rules, log)
-	if err != nil {
-		err = fmt.Errorf("create Content rate limiter: %w", err)
-		if closeErr := client.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close Redis after initialization failure: %w", closeErr))
-		}
-		return nil, nil, err
-	}
-	return client, limiter, nil
 }
