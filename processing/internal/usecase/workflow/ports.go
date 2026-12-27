@@ -70,6 +70,7 @@ type Transaction interface {
 		at time.Time,
 	) (bool, error)
 	GetResult(ctx context.Context, runID uuid.UUID) (domain.StoredResult, error)
+	RecordResultRejection(ctx context.Context, attempt domain.Attempt) (int, error)
 	InsertDelivery(ctx context.Context, runID uuid.UUID) (int64, error)
 	BindDeliveryJob(ctx context.Context, attempt domain.Attempt, jobID int64) error
 	CompleteAcknowledged(

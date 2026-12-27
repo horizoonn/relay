@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	contract "github.com/horizoonn/relay/shared/pkg/processing/v1"
 	pb "github.com/horizoonn/relay/shared/pkg/proto/relay/content/processing/v1"
 
@@ -129,17 +130,9 @@ type workflowFixture struct {
 
 func newWorkflowFixture(t *testing.T) *workflowFixture {
 	t.Helper()
-	dsn := os.Getenv("RELAY_PROCESSING_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("isolated Processing DB is required")
-	}
+	pool := testutil.OpenPool(t, "RELAY_PROCESSING_TEST_DATABASE_URL")
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	t.Cleanup(cancel)
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal("invalid test PostgreSQL configuration")
-	}
-	t.Cleanup(pool.Close)
 	queue, err := riverqueue.New(pool)
 	if err != nil {
 		t.Fatal(err)

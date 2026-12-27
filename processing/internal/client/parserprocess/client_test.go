@@ -85,12 +85,15 @@ func TestParserProcessHelper(t *testing.T) {
 		fallthrough
 	case "environment", "success", "extra":
 		if scenario == "environment" {
-			expected := map[string]bool{"GOMAXPROCS": true, FinalURLEnv: true, "GORACE": true}
+			expected := map[string]bool{"GOMAXPROCS": true, "GOMEMLIMIT": true, FinalURLEnv: true, "GORACE": true}
 			for _, entry := range os.Environ() {
 				key, _, _ := strings.Cut(entry, "=")
 				if !expected[key] {
 					os.Exit(1)
 				}
+			}
+			if os.Getenv("GOMEMLIMIT") != parserMemLimit {
+				os.Exit(1)
 			}
 		}
 		if err := Serve(t.Context(), os.Getenv(FinalURLEnv), os.Stdin, os.Stdout); err != nil {

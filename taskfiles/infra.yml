@@ -101,6 +101,21 @@ tasks:
     cmds:
       - "{{.COMPOSE}} run --rm --no-deps --entrypoint bash db-bootstrap /bootstrap/verify-isolation.sh"
 
+  processing:resume:
+    desc: Release one quarantined Processing result for reconciliation (RESULT_ID=<uuid>)
+    requires:
+      vars: [RESULT_ID]
+    env:
+      RELAY_RESUME_RESULT_ID: "{{.RESULT_ID}}"
+    cmds:
+      - |
+        {{.COMPOSE}} run --rm --no-deps -T -e RELAY_RESUME_RESULT_ID --entrypoint sh db-bootstrap -ec '
+          export PGPASSWORD="$PROCESSING_APP_PASSWORD"
+          exec psql -X -v ON_ERROR_STOP=1 -v result_id="$RELAY_RESUME_RESULT_ID" \
+            -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$PROCESSING_APP_USER" -d "$PROCESSING_DB" \
+            -f /bootstrap/resume-result.sql
+        '
+
   migrate:
     desc: Apply SQL migrations for SERVICE=content|delivery|identity|processing
     requires:

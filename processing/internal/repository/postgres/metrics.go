@@ -17,8 +17,10 @@ func (r *Repository) MetricsSnapshot(ctx context.Context) (observability.Stats, 
 			count(*) FILTER (WHERE r.state = 'pending'),
 			min(r.created_at) FILTER (WHERE r.state = 'pending'),
 
-			count(*) FILTER (WHERE r.state = 'result_pending'),
-			min(s.created_at) FILTER (WHERE r.state = 'result_pending'),
+			count(*) FILTER (WHERE r.state = 'result_pending' AND s.quarantined_at IS NULL),
+			min(s.created_at) FILTER (WHERE r.state = 'result_pending' AND s.quarantined_at IS NULL),
+			count(s.quarantined_at),
+			min(s.quarantined_at),
 
 			(SELECT count(*) FROM processing.results),
 			(SELECT min(created_at) FROM processing.results)
@@ -28,10 +30,11 @@ func (r *Repository) MetricsSnapshot(ctx context.Context) (observability.Stats, 
 	`
 
 	var snapshot observability.Stats
-	var pendingAt, resultPendingAt, payloadsAt pgtype.Timestamptz
+	var pendingAt, resultPendingAt, quarantineAt, payloadsAt pgtype.Timestamptz
 	err := r.pool.QueryRow(ctx, query).Scan(
 		&snapshot.Pending.Count, &pendingAt,
 		&snapshot.ResultPending.Count, &resultPendingAt,
+		&snapshot.Quarantined.Count, &quarantineAt,
 		&snapshot.Payloads.Count, &payloadsAt,
 	)
 	if err != nil {
@@ -43,6 +46,7 @@ func (r *Repository) MetricsSnapshot(ctx context.Context) (observability.Stats, 
 	}{
 		{&snapshot.Pending, pendingAt},
 		{&snapshot.ResultPending, resultPendingAt},
+		{&snapshot.Quarantined, quarantineAt},
 		{&snapshot.Payloads, payloadsAt},
 	} {
 		if field.value.Valid {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestInboxSemanticGenerationShape(t *testing.T) {
+	t.Parallel()
 	requested := InboxReceipt{
 		EventID:     uuid.New(),
 		EventType:   EventProcessingRequested,

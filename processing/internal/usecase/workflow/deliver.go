@@ -14,6 +14,7 @@ const (
 	deliverNotStartedRetry   = 2 * time.Second
 	deliverStaleAttemptRetry = 2 * time.Second
 	baseDeliveryDelay        = 2 * time.Second
+	baseRejectionDelay       = 30 * time.Second
 	maxDeliveryDelay         = 60 * time.Second
 	maxDeliveryDelayExponent = 5
 )
@@ -60,8 +61,8 @@ func (s *Service) deliver(
 			zap.String("run_id", work.RunID.String()),
 			zap.String("reason", "result_rejected"),
 		)
-		s.metrics.ObserveError("deliver", "result_rejected")
-		return Result{}, err
+		s.metrics.ObserveRejection()
+		return s.rejectResult(ctx, attempt)
 	}
 	if err != nil {
 		return Result{RetryAfter: deliveryDelay(run.DeliveryAttempts())}, err
@@ -80,6 +81,22 @@ func (s *Service) deliver(
 	default:
 		return Result{}, ErrInvalidResponse
 	}
+}
+
+func (s *Service) rejectResult(ctx context.Context, attempt domain.Attempt) (Result, error) {
+	var count int
+	err := s.store.WithinTransaction(ctx, func(ctx context.Context, tx Transaction) error {
+		var recordErr error
+		count, recordErr = tx.RecordResultRejection(ctx, attempt)
+		return recordErr
+	})
+	if err != nil {
+		return Result{RetryAfter: baseRejectionDelay}, err
+	}
+	if count >= domain.MaxResultRejections {
+		return Result{}, domain.ErrResultQuarantined
+	}
+	return Result{RetryAfter: baseRejectionDelay << (count - 1)}, ErrResultRejected
 }
 
 func (s *Service) apply(

@@ -39,11 +39,5 @@ type Transaction interface {
 	CancelRun(context.Context, uuid.UUID, time.Time) (bool, error)
 	CompleteReconciled(context.Context, uuid.UUID, domain.Receipt, time.Time) error
 	CancelJob(context.Context, uuid.UUID, domain.Phase, int64) error
-	LockJobReplacement(context.Context, uuid.UUID, domain.Phase, int64) error
-	InsertExtract(context.Context, uuid.UUID) (int64, error)
-	InsertDelivery(context.Context, uuid.UUID) (int64, error)
-	ReplaceJob(context.Context, uuid.UUID, domain.Phase, int64, int64, time.Time) error
-	SaveExhaustedFetchResult(context.Context, uuid.UUID, int64, uuid.UUID, time.Time) (bool, error)
-	GetResult(context.Context, uuid.UUID) (domain.StoredResult, error)
-	BindRecoveredDeliveryJob(context.Context, uuid.UUID, uuid.UUID, [32]byte, int64) error
+	RepairJob(context.Context, domain.Run, time.Time) (bool, error)
 }

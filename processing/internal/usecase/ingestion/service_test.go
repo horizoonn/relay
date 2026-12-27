@@ -156,6 +156,7 @@ func receiptFixture() domain.InboxReceipt {
 }
 
 func TestIngestionReplayAndAdmission(t *testing.T) {
+	t.Parallel()
 	m := newMemoryStore()
 	s := NewService(m)
 	receipt := receiptFixture()
@@ -191,6 +192,7 @@ func TestIngestionReplayAndAdmission(t *testing.T) {
 }
 
 func TestIdentityConflictRollsBackAndReturnsConflict(t *testing.T) {
+	t.Parallel()
 	for _, sameEvent := range []bool{false, true} {
 		m := newMemoryStore()
 		s := NewService(m)
@@ -217,6 +219,7 @@ func TestIdentityConflictRollsBackAndReturnsConflict(t *testing.T) {
 }
 
 func TestDeletionBeforeRequestBypassesFullAdmission(t *testing.T) {
+	t.Parallel()
 	m := newMemoryStore()
 	m.backlogFull = true
 	s := NewService(m)
@@ -239,6 +242,7 @@ func TestDeletionBeforeRequestBypassesFullAdmission(t *testing.T) {
 }
 
 func TestInterruptedDeletionDrainResumesOnReceiptReplay(t *testing.T) {
+	t.Parallel()
 	m := newMemoryStore()
 	s := NewService(m)
 	request := receiptFixture()

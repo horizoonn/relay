@@ -239,6 +239,8 @@ func classifyFailure(ctx context.Context, err error) string {
 		return "content_configuration"
 	case errors.Is(err, ErrTargetNotFound):
 		return "not_found"
+	case errors.Is(err, domain.ErrResultQuarantined):
+		return "quarantined"
 	case errors.Is(err, ErrResultRejected):
 		return "rejected"
 	case errors.Is(err, ErrInvalidResponse):

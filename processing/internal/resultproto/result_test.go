@@ -13,6 +13,7 @@ import (
 )
 
 func TestResultProtoRoundTripAndCanonicalHash(t *testing.T) {
+	t.Parallel()
 	published := time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC)
 	ready := domain.Result{
 		Outcome: domain.OutcomeReady,

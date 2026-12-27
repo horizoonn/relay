@@ -12,6 +12,7 @@ import (
 )
 
 func TestPublicAddress(t *testing.T) {
+	t.Parallel()
 	allowed := []string{
 		"1.1.1.1",
 		"8.8.8.8",
@@ -50,6 +51,7 @@ func TestPublicAddress(t *testing.T) {
 }
 
 func TestParseURL(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ input, want string }{
 		{
 			input: "https://example.com/path?key=value#section",
@@ -118,6 +120,7 @@ func TestParseURL(t *testing.T) {
 }
 
 func TestSafeDialRejectsMixedAnswersBeforeConnecting(t *testing.T) {
+	t.Parallel()
 	for _, addresses := range [][]netip.Addr{
 		{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("10.0.0.1")},
 		{netip.MustParseAddr("::ffff:127.0.0.1"), netip.MustParseAddr("8.8.8.8")},
@@ -138,6 +141,7 @@ func TestSafeDialRejectsMixedAnswersBeforeConnecting(t *testing.T) {
 }
 
 func TestSafeDialPinsIPAndFallsBackWithinCheckedAnswer(t *testing.T) {
+	t.Parallel()
 	lookups := 0
 	endpoints := []string{}
 	connection, peer := net.Pipe()
@@ -169,6 +173,7 @@ func TestSafeDialPinsIPAndFallsBackWithinCheckedAnswer(t *testing.T) {
 }
 
 func TestSafeDialTriesNextAddressAfterConnectionTimeout(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	connection, peer := net.Pipe()
@@ -199,6 +204,7 @@ func TestSafeDialTriesNextAddressAfterConnectionTimeout(t *testing.T) {
 }
 
 func TestSafeDialCancellationStopsAddressFallback(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	calls := 0

@@ -22,8 +22,13 @@ func (t *Tx) RecordInbox(ctx context.Context, receipt domain.InboxReceipt) (bool
 	}
 	tag, err := t.tx.Exec(
 		ctx,
-		`INSERT INTO processing.inbox (event_id,event_type,item_id,item_version,run_id,generation,deleted_generation,received_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (event_id) DO NOTHING`,
+		`
+			INSERT INTO processing.inbox (
+				event_id, event_type, item_id, item_version, run_id, generation, deleted_generation, received_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (event_id) DO NOTHING
+		`,
 		receipt.EventID,
 		string(receipt.EventType),
 		receipt.ItemID,
@@ -45,7 +50,11 @@ func (t *Tx) RecordInbox(ctx context.Context, receipt domain.InboxReceipt) (bool
 	var storedRun pgtype.UUID
 	err = t.tx.QueryRow(
 		ctx,
-		`SELECT event_type,item_id,item_version,run_id,generation,deleted_generation FROM processing.inbox WHERE event_id=$1`,
+		`
+			SELECT event_type, item_id, item_version, run_id, generation, deleted_generation
+			FROM processing.inbox
+			WHERE event_id = $1
+		`,
 		receipt.EventID,
 	).Scan(
 		&eventType,

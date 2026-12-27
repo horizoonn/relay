@@ -233,8 +233,9 @@ func TestCompletionCleanupAndNativeJobAreAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := rivertest.WorkContext(t.Context(), client)
+	receipt := domain.Receipt{ID: stored.ID, Hash: stored.Hash, Outcome: stored.Result.Outcome}
 	complete := func(ctx context.Context, tx *postgres.Tx) error {
-		if _, completeErr := tx.CompleteRun(ctx, attempt, stored.ID, stored.Hash, time.Now().UTC()); completeErr != nil {
+		if completeErr := tx.CompleteAcknowledged(ctx, attempt, receipt, time.Now().UTC()); completeErr != nil {
 			return completeErr
 		}
 		return tx.CompleteJob(ctx, run.ID(), domain.PhaseDeliver, attempt.Execution)
@@ -267,18 +268,16 @@ func TestCompletionCleanupAndNativeJobAreAtomic(t *testing.T) {
 		t.Fatal(deleteErr)
 	}
 	err = repo.WithinTransaction(ctx, func(ctx context.Context, tx *postgres.Tx) error {
-		changed, replayErr := tx.CompleteRun(ctx, attempt, stored.ID, stored.Hash, time.Now().UTC())
-		if replayErr != nil {
+		if replayErr := tx.CompleteReconciled(ctx, run.ID(), receipt, time.Now().UTC()); replayErr != nil {
 			return replayErr
 		}
-		if changed {
-			return errors.New("terminal replay changed run")
-		}
-		receipt, readErr := tx.GetRun(ctx, run.ID())
+		completedRun, readErr := tx.GetRun(ctx, run.ID())
 		if readErr != nil {
 			return readErr
 		}
-		if receipt.State() != domain.RunCompleted || receipt.ResultID() != stored.ID || receipt.ResultHash() != stored.Hash {
+		if completedRun.State() != domain.RunCompleted ||
+			completedRun.ResultID() != stored.ID ||
+			completedRun.ResultHash() != stored.Hash {
 			return errors.New("terminal receipt lost")
 		}
 		_, payloadErr := tx.GetResult(ctx, run.ID())
@@ -290,11 +289,10 @@ func TestCompletionCleanupAndNativeJobAreAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	badHash := stored.Hash
-	badHash[0] ^= 1
+	badReceipt := receipt
+	badReceipt.Hash[0] ^= 1
 	err = repo.WithinTransaction(ctx, func(ctx context.Context, tx *postgres.Tx) error {
-		_, conflictErr := tx.CompleteRun(ctx, attempt, stored.ID, badHash, time.Now().UTC())
-		return conflictErr
+		return tx.CompleteReconciled(ctx, run.ID(), badReceipt, time.Now().UTC())
 	})
 	if !errors.Is(err, domain.ErrResultConflict) {
 		t.Fatal("conflicting terminal receipt accepted", err)
@@ -303,18 +301,19 @@ func TestCompletionCleanupAndNativeJobAreAtomic(t *testing.T) {
 
 func TestStaleDeliveryCannotCleanPayload(t *testing.T) {
 	pool, repo, run, attempt, stored := deliveryFixture(t)
+	receipt := domain.Receipt{ID: stored.ID, Hash: stored.Hash, Outcome: stored.Result.Outcome}
 	next := reclaim(t, pool, attempt.Execution, "deliver")
 	err := repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
-		_, completeErr := tx.CompleteRun(ctx, attempt, stored.ID, stored.Hash, time.Now().UTC())
-		return completeErr
+		return tx.CompleteAcknowledged(ctx, attempt, receipt, time.Now().UTC())
 	})
 	if !errors.Is(err, domain.ErrStaleExecution) {
 		t.Fatal("old delivery execution completed", err)
 	}
 	_ = reserve(t, repo, run.ID(), domain.PhaseDeliver, next, 0)
+	staleAttempt := attempt
+	staleAttempt.Execution = next
 	err = repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
-		_, completeErr := tx.CompleteRun(ctx, attempt, stored.ID, stored.Hash, time.Now().UTC())
-		return completeErr
+		return tx.CompleteAcknowledged(ctx, staleAttempt, receipt, time.Now().UTC())
 	})
 	if !errors.Is(err, domain.ErrStaleAttempt) {
 		t.Fatal("old delivery attempt completed", err)
@@ -374,8 +373,8 @@ func TestCancellationCleanupAndNativeRequestAreAtomic(t *testing.T) {
 		t.Fatal("cancellation did not clean/fence", readErr)
 	}
 	err = repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
-		_, completeErr := tx.CompleteRun(ctx, attempt, stored.ID, stored.Hash, time.Now().UTC())
-		return completeErr
+		receipt := domain.Receipt{ID: stored.ID, Hash: stored.Hash, Outcome: stored.Result.Outcome}
+		return tx.CompleteAcknowledged(ctx, attempt, receipt, time.Now().UTC())
 	})
 	if !errors.Is(err, domain.ErrRunCancelled) {
 		t.Fatal("late acknowledgement resurrected run", err)

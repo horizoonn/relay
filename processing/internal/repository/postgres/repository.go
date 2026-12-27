@@ -73,9 +73,8 @@ func (s TxStore[T]) WithinTransaction(ctx context.Context, fn func(context.Conte
 	})
 }
 
-// Lock order: item advisory -> application run -> native River job.
 func (t *Tx) lockItem(ctx context.Context, itemID uuid.UUID) error {
-	_, err := t.tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7102,hashtext($1))`, itemID.String())
+	_, err := t.tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7102, hashtext($1))`, itemID.String())
 	return err
 }
 
@@ -86,7 +85,12 @@ func (t *Tx) checkRunCancellation(ctx context.Context, run domain.Run) error {
 	var cancelled bool
 	if err := t.tx.QueryRow(
 		ctx,
-		`SELECT EXISTS(SELECT 1 FROM processing.cancellations WHERE item_id=$1 AND deleted_generation >= $2)`,
+		`
+			SELECT EXISTS (
+				SELECT 1 FROM processing.cancellations
+				WHERE item_id = $1 AND deleted_generation >= $2
+			)
+		`,
 		run.ItemID(),
 		run.Generation(),
 	).Scan(&cancelled); err != nil {

@@ -421,11 +421,13 @@ func TestAtomicResultDeliveryAndNativeCompletion(t *testing.T) {
 		var results, deliveries int
 		readErr := pool.QueryRow(
 			ctx,
-			`SELECT state,
-  (SELECT state FROM processing.river_job WHERE id=$2),
-  (SELECT count(*) FROM processing.results WHERE run_id=$1),
-  (SELECT count(*) FROM processing.river_job WHERE kind='deliver_result' AND args->>'run_id'=$3)
-  FROM processing.runs WHERE run_id=$1`,
+			`
+				SELECT state,
+					(SELECT state FROM processing.river_job WHERE id = $2),
+					(SELECT count(*) FROM processing.results WHERE run_id = $1),
+					(SELECT count(*) FROM processing.river_job WHERE kind = 'deliver_result' AND args->>'run_id' = $3)
+				FROM processing.runs WHERE run_id = $1
+			`,
 			run.ID(),
 			execution.JobID,
 			run.ID().String(),

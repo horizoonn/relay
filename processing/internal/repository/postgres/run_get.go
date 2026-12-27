@@ -11,25 +11,28 @@ import (
 	"github.com/horizoonn/relay/processing/internal/domain"
 )
 
-const runColumns = `run_id,item_id,generation,operation,state,extract_job_id,delivery_job_id,
- attempt_no,attempt_token,attempt_phase,execution_job_id,execution_attempt,execution_attempted_at,
- operation_started,fetch_attempts,delivery_attempts,result_id,result_hash,result_outcome,created_at,updated_at,completed_at`
+const runColumns = `
+	run_id, item_id, generation, operation, state, extract_job_id, delivery_job_id,
+	attempt_no, attempt_token, attempt_phase, execution_job_id, execution_attempt, execution_attempted_at,
+	operation_started, fetch_attempts, delivery_attempts, result_id, result_hash, result_outcome,
+	created_at, updated_at, completed_at
+`
 
 func (t *Tx) GetRun(ctx context.Context, runID uuid.UUID) (domain.Run, error) {
 	ctx, cancel := context.WithTimeout(ctx, t.repo.operationTimeout)
 	defer cancel()
-	return scanRun(t.tx.QueryRow(ctx, `SELECT `+runColumns+` FROM processing.runs WHERE run_id=$1`, runID))
+	return scanRun(t.tx.QueryRow(ctx, `SELECT `+runColumns+` FROM processing.runs WHERE run_id = $1`, runID))
 }
 
 func (t *Tx) LockRun(ctx context.Context, runID uuid.UUID) (domain.Run, error) {
 	var itemID uuid.UUID
-	if err := t.tx.QueryRow(ctx, `SELECT item_id FROM processing.runs WHERE run_id=$1`, runID).Scan(&itemID); err != nil {
+	if err := t.tx.QueryRow(ctx, `SELECT item_id FROM processing.runs WHERE run_id = $1`, runID).Scan(&itemID); err != nil {
 		return domain.Run{}, fmt.Errorf("read run target: %w", err)
 	}
 	if err := t.lockItem(ctx, itemID); err != nil {
 		return domain.Run{}, fmt.Errorf("lock run item: %w", err)
 	}
-	return scanRun(t.tx.QueryRow(ctx, `SELECT `+runColumns+` FROM processing.runs WHERE run_id=$1 FOR UPDATE`, runID))
+	return scanRun(t.tx.QueryRow(ctx, `SELECT `+runColumns+` FROM processing.runs WHERE run_id = $1 FOR UPDATE`, runID))
 }
 
 func scanRun(row pgx.Row) (domain.Run, error) {

@@ -63,11 +63,15 @@ func replaceJob(
 	phase domain.Phase,
 	expectedID int64,
 ) (int64, error) {
-	if err := tx.LockJobReplacement(ctx, runID, phase, expectedID); err != nil {
+	locked, err := tx.LockRun(ctx, runID)
+	if err != nil {
+		return 0, err
+	}
+	bind, err := tx.PrepareJobReplacement(ctx, locked, phase, expectedID)
+	if err != nil {
 		return 0, err
 	}
 	var id int64
-	var err error
 	if phase == domain.PhaseExtract {
 		id, err = tx.InsertExtract(ctx, runID)
 	} else {
@@ -76,7 +80,7 @@ func replaceJob(
 	if err != nil {
 		return 0, err
 	}
-	return id, tx.ReplaceJob(ctx, runID, phase, expectedID, id, time.Now().UTC())
+	return id, bind(id, time.Now().UTC())
 }
 
 func replacementRun(t *testing.T, repo *postgres.Repository, runID uuid.UUID) domain.Run {
@@ -193,10 +197,10 @@ func TestDeliveryReplacementPreservesImmutableResult(t *testing.T) {
 				t.Fatal("replacement lost delivery state")
 			}
 			err := repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
-				_, completeErr := tx.CompleteRun(ctx, old, stored.ID, stored.Hash, time.Now().UTC())
-				return completeErr
+				receipt := domain.Receipt{ID: stored.ID, Hash: stored.Hash, Outcome: stored.Result.Outcome}
+				return tx.CompleteAcknowledged(ctx, old, receipt, time.Now().UTC())
 			})
-			if !errors.Is(err, domain.ErrStaleAttempt) {
+			if !errors.Is(err, domain.ErrStaleExecution) {
 				t.Fatal("old delivery completed repaired run", err)
 			}
 			next := reserve(t, repo, run.ID(), domain.PhaseDeliver, claim(t, pool, "deliver", nextID), 30)
@@ -277,7 +281,12 @@ func TestJobReplacementRollbackRestoresReferenceAndFence(t *testing.T) {
 	injected := errors.New("rollback replacement")
 	for _, afterBind := range []bool{false, true} {
 		err := repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
-			if lockErr := tx.LockJobReplacement(ctx, run.ID(), domain.PhaseExtract, execution.JobID); lockErr != nil {
+			locked, lockErr := tx.LockRun(ctx, run.ID())
+			if lockErr != nil {
+				return lockErr
+			}
+			bind, lockErr := tx.PrepareJobReplacement(ctx, locked, domain.PhaseExtract, execution.JobID)
+			if lockErr != nil {
 				return lockErr
 			}
 			newID, insertErr := tx.InsertExtract(ctx, run.ID())
@@ -288,7 +297,7 @@ func TestJobReplacementRollbackRestoresReferenceAndFence(t *testing.T) {
 				return errors.New("completed job prevented repair insertion")
 			}
 			if afterBind {
-				if bindErr := tx.ReplaceJob(ctx, run.ID(), domain.PhaseExtract, execution.JobID, newID, time.Now().UTC()); bindErr != nil {
+				if bindErr := bind(newID, time.Now().UTC()); bindErr != nil {
 					return bindErr
 				}
 			}
@@ -552,7 +561,12 @@ func TestReplacementRejectsForeignOrMissingCandidate(t *testing.T) {
 			pool, repo, _, run, execution := runningFixture(t)
 			replacementNativeState(t, pool, execution.JobID, "completed")
 			err := repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
-				if lockErr := tx.LockJobReplacement(ctx, run.ID(), domain.PhaseExtract, execution.JobID); lockErr != nil {
+				locked, lockErr := tx.LockRun(ctx, run.ID())
+				if lockErr != nil {
+					return lockErr
+				}
+				bind, lockErr := tx.PrepareJobReplacement(ctx, locked, domain.PhaseExtract, execution.JobID)
+				if lockErr != nil {
 					return lockErr
 				}
 				id := int64(9223372036854775807)
@@ -568,7 +582,7 @@ func TestReplacementRejectsForeignOrMissingCandidate(t *testing.T) {
 				if insertErr != nil {
 					return insertErr
 				}
-				return tx.ReplaceJob(ctx, run.ID(), domain.PhaseExtract, execution.JobID, id, time.Now().UTC())
+				return bind(id, time.Now().UTC())
 			})
 			want := domain.ErrStaleExecution
 			if candidate == "old-reference" {
@@ -584,5 +598,64 @@ func TestReplacementRejectsForeignOrMissingCandidate(t *testing.T) {
 				t.Fatal("invalid candidate changed reference")
 			}
 		})
+	}
+}
+
+func TestQuarantineBlocksReplacementUntilResume(t *testing.T) {
+	pool, repo, run, attempt, stored := deliveryFixture(t)
+	ctx := t.Context()
+	for n := 1; n <= domain.MaxResultRejections; n++ {
+		if n > 1 {
+			execution := reclaim(t, pool, attempt.Execution, "deliver")
+			attempt = reserve(t, repo, run.ID(), domain.PhaseDeliver, execution, 0)
+		}
+		if err := repo.WithinTransaction(ctx, func(ctx context.Context, tx *postgres.Tx) error {
+			started, err := tx.StartOperation(ctx, attempt)
+			if err != nil {
+				return err
+			}
+			if !started {
+				return errors.New("delivery did not start")
+			}
+			count, err := tx.RecordResultRejection(ctx, attempt)
+			if err == nil && count != n {
+				return errors.New("unexpected rejection count")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replacementNativeState(t, pool, attempt.Execution.JobID, "discarded")
+	repair := func() error {
+		return repo.WithinTransaction(ctx, func(ctx context.Context, tx *postgres.Tx) error {
+			locked, err := tx.LockRun(ctx, run.ID())
+			if err != nil {
+				return err
+			}
+			changed, err := tx.RepairJob(ctx, locked, time.Now().UTC())
+			if err == nil && !changed {
+				return errors.New("expected a replacement")
+			}
+			return err
+		})
+	}
+	if err := repair(); !errors.Is(err, domain.ErrResultQuarantined) {
+		t.Fatalf("quarantine: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE processing.results SET payload_hash=set_byte(payload_hash,0,get_byte(payload_hash,0) # 1) WHERE run_id=$1`, run.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := repair(); !errors.Is(err, domain.ErrCorruptResult) {
+		t.Fatalf("masked corrupt receipt: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE processing.results SET payload_hash=$2, rejection_count=0, quarantined_at=NULL WHERE run_id=$1`, run.ID(), stored.Hash[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := repair(); err != nil {
+		t.Fatal(err)
+	}
+	if current := replacementRun(t, repo, run.ID()); current.DeliveryJobID() == attempt.Execution.JobID || current.ResultID() != stored.ID {
+		t.Fatal("resume must replace only the job")
 	}
 }

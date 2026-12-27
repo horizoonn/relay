@@ -21,12 +21,13 @@ type Stats struct {
 	Failures  int
 }
 
-type action string
+type action uint8
 
 const (
-	actionReplaced  action = "replaced"
-	actionCompleted action = "completed"
-	actionCancelled action = "cancelled"
+	actionSkipped action = iota
+	actionReplaced
+	actionCompleted
+	actionCancelled
 )
 
 type Service struct {
@@ -95,6 +96,8 @@ func (s *Service) Pass(ctx context.Context, now time.Time) (Stats, error) {
 				return stats, errors.Join(passErr, err)
 			}
 			switch outcome {
+			case actionSkipped:
+				continue
 			case actionReplaced:
 				stats.Replaced++
 			case actionCompleted:
@@ -120,10 +123,13 @@ func (s *Service) reconcile(ctx context.Context, state State, now time.Time) (ac
 		result, err = decide(ctx, tx, run, state, now)
 		return err
 	})
-	if err == nil || isRoutineError(err) {
+	if err == nil {
 		return result, nil
 	}
-	return "", err
+	if isRoutineError(err) && !isLocalRunError(err) {
+		return actionSkipped, nil
+	}
+	return actionSkipped, err
 }
 
 func decide(
@@ -134,64 +140,28 @@ func decide(
 	now time.Time,
 ) (action, error) {
 	if run.ItemID() != state.ItemID || run.Generation() != state.Generation {
-		return "", ErrInvalidStates
+		return actionSkipped, ErrInvalidStates
 	}
 	if run.State() == domain.RunCompleted || run.State() == domain.RunCancelled {
-		return "", nil
+		return actionSkipped, nil
 	}
 	if state.Status == Obsolete || state.Status == NotFound {
 		if _, err := tx.CancelRun(ctx, run.ID(), now); err != nil {
-			return "", err
+			return actionSkipped, err
 		}
 		return actionCancelled, cancelJobs(ctx, tx, run)
 	}
 	if state.Receipt != nil {
 		if err := tx.CompleteReconciled(ctx, run.ID(), *state.Receipt, now); err != nil {
-			return "", err
+			return actionSkipped, err
 		}
 		return actionCompleted, cancelJobs(ctx, tx, run)
 	}
-	return repair(ctx, tx, run, now)
-}
-
-func repair(ctx context.Context, tx Transaction, run domain.Run, now time.Time) (action, error) {
-	phase, oldID := reference(run)
-	if phase == domain.PhaseExtract && run.FetchAttempts() >= domain.MaxFetchAttempts {
-		changed, err := tx.SaveExhaustedFetchResult(ctx, run.ID(), oldID, uuid.New(), now)
-		if err != nil || !changed {
-			return "", err
-		}
-		stored, err := tx.GetResult(ctx, run.ID())
-		if err != nil {
-			return "", err
-		}
-		jobID, err := tx.InsertDelivery(ctx, run.ID())
-		if err != nil {
-			return "", err
-		}
-		return actionReplaced, tx.BindRecoveredDeliveryJob(ctx, run.ID(), stored.ID, stored.Hash, jobID)
+	changed, err := tx.RepairJob(ctx, run, now)
+	if err != nil || !changed {
+		return actionSkipped, err
 	}
-	if err := tx.LockJobReplacement(ctx, run.ID(), phase, oldID); err != nil {
-		return "", err
-	}
-	var jobID int64
-	var err error
-	if phase == domain.PhaseExtract {
-		jobID, err = tx.InsertExtract(ctx, run.ID())
-	} else {
-		jobID, err = tx.InsertDelivery(ctx, run.ID())
-	}
-	if err != nil {
-		return "", err
-	}
-	return actionReplaced, tx.ReplaceJob(ctx, run.ID(), phase, oldID, jobID, now)
-}
-
-func reference(run domain.Run) (domain.Phase, int64) {
-	if run.State() == domain.RunPending {
-		return domain.PhaseExtract, run.ExtractJobID()
-	}
-	return domain.PhaseDeliver, run.DeliveryJobID()
+	return actionReplaced, nil
 }
 
 func cancelJobs(ctx context.Context, tx Transaction, run domain.Run) error {
@@ -231,7 +201,8 @@ func validateStates(targets []domain.Target, states []State) error {
 }
 
 func isRoutineError(err error) bool {
-	return errors.Is(err, domain.ErrJobRunnable) ||
+	return errors.Is(err, domain.ErrResultQuarantined) ||
+		errors.Is(err, domain.ErrJobRunnable) ||
 		errors.Is(err, domain.ErrStaleExecution) ||
 		errors.Is(err, domain.ErrStaleAttempt) ||
 		errors.Is(err, domain.ErrRunCancelled)

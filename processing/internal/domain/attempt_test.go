@@ -9,6 +9,7 @@ import (
 )
 
 func TestAttemptIdentity(t *testing.T) {
+	t.Parallel()
 	a := Attempt{
 		RunID:  uuid.New(),
 		Number: 1,

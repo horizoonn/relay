@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/horizoonn/relay/platform/pkg/testutil"
+
 	"github.com/horizoonn/relay/processing/internal/domain"
 )
 
@@ -42,7 +44,7 @@ func blockedOperation(
 		cancel()
 		t.Fatal(err)
 	}
-	blockerPID, waiterPID := first.Conn().PgConn().PID(), conn.Conn().PgConn().PID()
+	blockerPID := int32(first.Conn().PgConn().PID())
 	done := make(chan error, 1)
 	finished := make(chan struct{})
 	go func() {
@@ -54,27 +56,8 @@ func blockedOperation(
 		<-finished
 		conn.Release()
 	})
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var blocked bool
-		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
- WHERE pid=$1 AND datname=current_database() AND usename=current_user
- AND wait_event_type='Lock' AND $2::integer=ANY(pg_blocking_pids(pid)))`, waiterPID, blockerPID).Scan(&blocked)
-		if err != nil {
-			t.Fatal("inspect PostgreSQL lock wait", err)
-		}
-		if blocked {
-			return done
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("operation completed without waiting for its blocker: %v", err)
-		case <-ticker.C:
-		case <-ctx.Done():
-			t.Fatal("repository operation did not wait for the held transaction", ctx.Err())
-		}
-	}
+	testutil.WaitForBlocked(t, pool, blockerPID)
+	return done
 }
 
 func TestCancellationSerializesWithDispatchAndResult(t *testing.T) {
@@ -126,8 +109,11 @@ func TestCancellationSerializesWithDispatchAndResult(t *testing.T) {
 				var payloads, fetches int
 				if err := pool.QueryRow(
 					t.Context(),
-					`SELECT state,fetch_attempts,
- (SELECT count(*) FROM processing.results WHERE run_id=$1) FROM processing.runs WHERE run_id=$1`,
+					`
+						SELECT state, fetch_attempts,
+							(SELECT count(*) FROM processing.results WHERE run_id = $1)
+						FROM processing.runs WHERE run_id = $1
+					`,
 					run.ID(),
 				).Scan(&state, &fetches, &payloads); err != nil {
 					t.Fatal(err)

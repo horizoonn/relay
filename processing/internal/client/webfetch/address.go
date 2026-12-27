@@ -70,7 +70,7 @@ func publicAddress(address netip.Addr) bool {
 }
 
 func parseURL(raw string) (*url.URL, error) {
-	if raw == "" || len(raw) > 4096 || !utf8.ValidString(raw) ||
+	if raw == "" || len(raw) > domain.MaxSourceURLBytes || !utf8.ValidString(raw) ||
 		strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
 		return nil, &FetchError{Code: domain.ErrorInvalidURL}
 	}

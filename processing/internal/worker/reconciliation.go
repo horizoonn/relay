@@ -16,18 +16,14 @@ import (
 
 const reconciliationInterval = 30 * time.Second
 
-type Reconciliation interface {
-	Pass(ctx context.Context, now time.Time) (reconciliation.Stats, error)
-}
-
 type Reconciler struct {
-	service Reconciliation
+	service *reconciliation.Service
 	metrics *observability.Metrics
 	log     *zap.Logger
 }
 
 func NewReconciler(
-	service Reconciliation,
+	service *reconciliation.Service,
 	metrics *observability.Metrics,
 	log *zap.Logger,
 ) *Reconciler {

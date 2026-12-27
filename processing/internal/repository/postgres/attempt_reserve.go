@@ -38,8 +38,13 @@ func (t *Tx) ReserveAttempt(
 	}
 	_, err = t.tx.Exec(
 		ctx,
-		`UPDATE processing.runs SET attempt_no=$2,attempt_token=$3,attempt_phase=$4,
- execution_job_id=$5,execution_attempt=$6,execution_attempted_at=$7,operation_started=$8,updated_at=GREATEST(updated_at,now()) WHERE run_id=$1`,
+		`
+			UPDATE processing.runs
+			SET attempt_no = $2, attempt_token = $3, attempt_phase = $4,
+				execution_job_id = $5, execution_attempt = $6, execution_attempted_at = $7,
+				operation_started = $8, updated_at = GREATEST(updated_at, now())
+			WHERE run_id = $1
+		`,
 		runID,
 		attempt.Number,
 		attempt.Token,
@@ -102,8 +107,13 @@ func (t *Tx) checkRiverExecution(
 	var cancelRequested bool
 	err := t.tx.QueryRow(
 		ctx,
-		`SELECT state,attempt,attempted_at,kind,queue,coalesce(args->>'run_id',''),metadata ? 'cancel_attempted_at'
- FROM processing.river_job WHERE id=$1 FOR UPDATE`,
+		`
+			SELECT state, attempt, attempted_at, kind, queue,
+				coalesce(args->>'run_id', ''), metadata ? 'cancel_attempted_at'
+			FROM processing.river_job
+			WHERE id = $1
+			FOR UPDATE
+		`,
 		execution.JobID,
 	).Scan(
 		&state,

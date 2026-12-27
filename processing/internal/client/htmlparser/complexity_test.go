@@ -13,6 +13,7 @@ import (
 )
 
 func TestComplexHTMLReturnsFailedWithoutMetadata(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`<title>Useful title</title>` + strings.Repeat(`<p>x</p>`, (maxInputBytes-100)/8),
 		`<title>Useful title</title>` + strings.Repeat(`<p>x`, (maxInputBytes-100)/4),
@@ -31,6 +32,7 @@ func TestComplexHTMLReturnsFailedWithoutMetadata(t *testing.T) {
 }
 
 func TestTokenBudgetAndCancellation(t *testing.T) {
+	t.Parallel()
 	source := bytes.Repeat([]byte("<!--x-->"), maxHTMLTokens)
 	if err := checkTokens(t.Context(), source); err != nil {
 		t.Fatal("input at token budget rejected", err)
@@ -47,6 +49,7 @@ func TestTokenBudgetAndCancellation(t *testing.T) {
 }
 
 func TestDOMBudgetBoundaries(t *testing.T) {
+	t.Parallel()
 	root := &html.Node{Type: html.DocumentNode}
 	for range maxDOMNodes - 1 {
 		root.AppendChild(&html.Node{Type: html.CommentNode})

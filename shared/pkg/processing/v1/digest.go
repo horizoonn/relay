@@ -38,10 +38,6 @@ type canonicalResult struct {
 	ErrorCode        *string           `json:"error_code"`
 }
 
-// CanonicalResultJSON is schema v1's fixed-order UTF-8 JSON, without whitespace or
-// a trailing newline. Absent values use null, limitations are sorted, and timestamps
-// use UTC RFC3339Nano. It never serializes protobuf unknown fields or attempt identity.
-// This is not protojson or protobuf deterministic encoding; either could evolve independently.
 func CanonicalResultJSON(result *pb.ProcessingResult) ([]byte, error) {
 	if err := ValidateResult(result); err != nil {
 		return nil, err

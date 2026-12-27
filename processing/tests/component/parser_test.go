@@ -31,7 +31,6 @@ func TestParserBinary(t *testing.T) {
 		"invalid",
 		"valid",
 		"extra-argument",
-		"valid-after-error",
 		"dense-html",
 		"runtime",
 	} {

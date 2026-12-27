@@ -12,9 +12,6 @@ import (
 	"github.com/horizoonn/relay/processing/internal/domain"
 )
 
-// ctx must be derived from the River Worker.Work context (carrying River's
-// client reference for river.JobCompleteTx); passing a detached background
-// context will fail.
 func (q *Queue) Complete(
 	ctx context.Context,
 	tx pgx.Tx,

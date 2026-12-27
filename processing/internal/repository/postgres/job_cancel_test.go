@@ -48,6 +48,7 @@ func (tx *cancellationTx) QueryRow(context.Context, string, ...any) pgx.Row {
 }
 
 func TestCancelJobValidatesNativeIdentity(t *testing.T) {
+	t.Parallel()
 	runID := uuid.New()
 	backendError := errors.New("backend unavailable")
 	for _, scenario := range []struct {

@@ -68,21 +68,12 @@ func (w *Ingestion) Run(ctx context.Context) {
 	attempt := 0
 	for ctx.Err() == nil {
 		progressed, err := w.consume(ctx)
-		if ctx.Err() != nil {
+		if err == nil || ctx.Err() != nil {
 			return
 		}
 		if progressed {
 			attempt = 0
 		}
-		kind := "ingestion_failed"
-		if errors.Is(err, domain.ErrBacklogFull) {
-			kind = "backlog_full"
-		}
-		fields := append(
-			[]zap.Field{zap.String("group", w.group), zap.String("reason", kind)},
-			logger.ErrorFields(err)...,
-		)
-		w.log.Warn("Kafka ingestion paused", fields...)
 		ceiling := min(time.Second*time.Duration(1<<min(attempt, ingestionMaxBackoffExponent)), ingestionMaxBackoffDelay)
 		delay := ceiling/2 + time.Duration(rand.Int64N(int64(ceiling/2)+1)) //nolint:gosec // Retry jitter is not security sensitive.
 		attempt = min(attempt+1, ingestionMaxBackoffExponent)
@@ -97,6 +88,7 @@ func (w *Ingestion) Run(ctx context.Context) {
 func (w *Ingestion) consume(ctx context.Context) (bool, error) {
 	consumer, err := w.newConsumer()
 	if err != nil {
+		w.logPause(ctx, "connect", err, nil)
 		return false, err
 	}
 	defer consumer.Close(ctx)
@@ -104,24 +96,53 @@ func (w *Ingestion) consume(ctx context.Context) (bool, error) {
 	for {
 		record, err := consumer.Poll(ctx)
 		if err != nil {
+			if ctx.Err() == nil {
+				w.metrics.ObserveKafkaError("poll")
+				w.logPause(ctx, "poll", err, nil)
+			}
 			return progressed, err
 		}
-		handoffCtx, cancel := context.WithTimeout(ctx, ingestionHandoffTimeout)
-		err = w.handler.Handle(handoffCtx, record)
-		if err != nil {
-			w.metrics.ObserveIngestion(ingestionOutcome(handoffCtx, err))
-			cancel()
-			return progressed, err
-		}
-		cancel()
-		commitCtx, cancelCommit := context.WithTimeout(ctx, ingestionCommitTimeout)
-		err = consumer.Commit(commitCtx, record)
-		cancelCommit()
-		if err != nil {
+		if err := w.processRecord(ctx, consumer, record); err != nil {
 			return progressed, err
 		}
 		progressed = true
 	}
+}
+
+func (w *Ingestion) processRecord(ctx context.Context, consumer Consumer, record Record) (err error) {
+	handoffCtx, cancel := context.WithTimeout(ctx, ingestionHandoffTimeout)
+	err = w.handler.Handle(handoffCtx, record)
+	if err != nil {
+		w.metrics.ObserveIngestion(ingestionOutcome(handoffCtx, err))
+		cancel()
+		w.logPause(ctx, "handoff", err, &record)
+		return err
+	}
+	cancel()
+
+	commitCtx, cancelCommit := context.WithTimeout(ctx, ingestionCommitTimeout)
+	defer cancelCommit()
+	err = consumer.Commit(commitCtx, record)
+	if err != nil && ctx.Err() == nil {
+		w.metrics.ObserveKafkaError("commit")
+		w.logPause(ctx, "commit", err, &record)
+	}
+	return err
+}
+
+func (w *Ingestion) logPause(ctx context.Context, phase string, err error, record *Record) {
+	if ctx.Err() != nil {
+		return
+	}
+	kind := "ingestion_failed"
+	if errors.Is(err, domain.ErrBacklogFull) {
+		kind = "backlog_full"
+	}
+	fields := []zap.Field{zap.String("group", w.group), zap.String("reason", kind), zap.String("phase", phase)}
+	if record != nil {
+		fields = append(fields, zap.String("topic", record.Topic), zap.Int32("partition", record.Partition), zap.Int64("offset", record.Offset))
+	}
+	w.log.Warn("Kafka ingestion paused", append(fields, logger.ErrorFields(err)...)...)
 }
 
 func ingestionOutcome(ctx context.Context, err error) string {

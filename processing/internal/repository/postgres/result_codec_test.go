@@ -16,6 +16,7 @@ import (
 )
 
 func TestResultStorageRoundTripAndSharedDigest(t *testing.T) {
+	t.Parallel()
 	cases := []domain.Result{
 		domain.RecoveryFailureResult(),
 		{

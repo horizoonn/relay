@@ -150,10 +150,14 @@ def main(publicfetch):
                 if line.startswith("#") or "{" not in line:
                     continue
                 labels = re.findall(r'(\w+)="([^"]*)"', line.split("}", 1)[0])
-                if line.startswith("relay_http_"):
-                    assert all(name in {"operation", "status", "le"} for name, _ in labels), "unbounded HTTP metric label"
+                metric = line.split("{", 1)[0]
+                names = {name for name, _ in labels}
+                if metric == "relay_processing_errors_total":
+                    assert names == {"component", "reason"}
+                elif metric.startswith("relay_http_"):
+                    assert names <= {"operation", "status", "le"}, "unbounded HTTP metric label"
                 else:
-                    assert all(name in allowed for name, _ in labels), "unbounded metric label"
+                    assert names <= allowed, f"unexpected metric labels for {metric}"
             return text
 
         def sample(text, key):
@@ -193,8 +197,13 @@ def main(publicfetch):
                     continue
                 if entry.get("ts", 0) >= signal / 1_000_000_000 - 0.1:
                     observations.append(entry)
-            deadline = any(entry.get("msg") == "Processing shutdown deadline exceeded"
-                           and entry.get("reason") == "shutdown_deadline" for entry in observations)
+            deadline = any(
+                (entry.get("msg") == "Processing shutdown deadline exceeded"
+                 and entry.get("reason") == "shutdown_deadline")
+                or (entry.get("msg") == "Processing shutdown phase"
+                    and entry.get("phase") == "river" and entry.get("outcome") == "deadline")
+                for entry in observations
+            )
             code = stopped["ExitCode"]
             print(f"{label}: SIGTERM exit={code} in {elapsed:.3f}s, deadline={deadline}", flush=True)
             for entry in observations:
@@ -366,13 +375,15 @@ def main(publicfetch):
                 wait_for(lambda: sql(f"SELECT state='completed' FROM processing.runs WHERE item_id='{retry_id}';") == "t",
                          "Observed retry recovers after Content restart")
 
-            long_url = "https://example.com/" + "x" * 4500
+            prefix = "http://127.0.0.1/"
+            long_url = prefix + "x" * (8192 - len(prefix))
             capture = request(content, "/api/v1/items", "POST", {"source_type": "url", "url": long_url}, 201, token)
-            def unsupported_url_completed():
+
+            def long_url_blocked():
                 item = request(content, "/api/v1/items/" + capture["item_id"], access=token)
                 result = item["processing"]
-                return result["state"] == "failed" and result["error_code"] == "invalid_url"
-            wait_for(unsupported_url_completed, "Long accepted URL reaches terminal invalid_url", 120)
+                return result["state"] == "failed" and result["error_code"] == "blocked_destination"
+            wait_for(long_url_blocked, "8192-byte URL reaches destination validation", 120)
 
             stop_processing("Healthy shutdown")
             recovery = request(content, "/api/v1/items", "POST", {"source_type": "url",

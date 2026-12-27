@@ -46,8 +46,8 @@ func (s *Service) extract(
 		return Result{}, ctx.Err()
 	}
 	if err != nil {
-		var failure *domain.FetchError
-		if !errors.As(err, &failure) {
+		failure, ok := errors.AsType[*domain.FetchError](err)
+		if !ok {
 			return Result{}, ErrInvalidResponse
 		}
 		if failure.Retryable && run.FetchAttempts()+1 < domain.MaxFetchAttempts {
@@ -82,8 +82,7 @@ func (s *Service) fetchDocument(ctx context.Context, source string) (domain.WebD
 	defer func() { finish(outcome) }()
 	document, err := s.fetch.Fetch(ctx, source)
 	outcome = classifyFailure(ctx, err)
-	var fetchErr *domain.FetchError
-	if ctx.Err() == nil && errors.As(err, &fetchErr) && fetchErr.Code.Valid() {
+	if fetchErr, ok := errors.AsType[*domain.FetchError](err); ctx.Err() == nil && ok && fetchErr.Code.Valid() {
 		outcome = string(fetchErr.Code)
 	}
 	return document, err

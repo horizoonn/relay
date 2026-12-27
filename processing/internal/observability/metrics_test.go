@@ -37,6 +37,7 @@ func metricValue(t *testing.T, body, key string) float64 {
 }
 
 func TestQueueAgesDistinguishTheirTimestamps(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	metrics := New(func(context.Context) (Stats, error) {
 		return Stats{
@@ -82,6 +83,7 @@ func TestQueueAgesDistinguishTheirTimestamps(t *testing.T) {
 }
 
 func TestEmptyQueuesHaveZeroCountsAndAges(t *testing.T) {
+	t.Parallel()
 	metrics := New(func(context.Context) (Stats, error) { return Stats{}, nil })
 	body := scrape(t, metrics)
 	for _, state := range []string{"pending", "result_pending"} {
@@ -94,6 +96,7 @@ func TestEmptyQueuesHaveZeroCountsAndAges(t *testing.T) {
 }
 
 func TestFailedSnapshotOmitsQueueGauges(t *testing.T) {
+	t.Parallel()
 	fail := false
 	m := New(func(context.Context) (Stats, error) {
 		if fail {
@@ -119,6 +122,7 @@ func TestFailedSnapshotOmitsQueueGauges(t *testing.T) {
 }
 
 func TestDirectObservationsAndNilSafety(t *testing.T) {
+	t.Parallel()
 	var nilMetrics *Metrics
 	nilMetrics.StartOperation("fetch")("success")
 	nilMetrics.ObserveRetry("extract", "requested")
@@ -154,5 +158,22 @@ func TestDirectObservationsAndNilSafety(t *testing.T) {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("missing %s in:\n%s", expected, body)
 		}
+	}
+}
+
+func TestQuarantineAndAttemptErrors(t *testing.T) {
+	t.Parallel()
+	m := New(func(context.Context) (Stats, error) {
+		return Stats{Quarantined: QueueStats{Count: 2, OldestAt: time.Now().Add(-time.Minute)}}, nil
+	})
+	m.ObserveRejection()
+	m.ObserveKafkaError("commit")
+	body := scrape(t, m)
+	if metricValue(t, body, "relay_processing_quarantined_results") != 2 || metricValue(t, body, "relay_processing_oldest_quarantined_age_seconds") < 55 ||
+		metricValue(t, body, "relay_processing_result_rejections_total") != 1 ||
+		metricValue(t, body, `relay_processing_kafka_errors_total{phase="commit"}`) != 1 ||
+		metricValue(t, body, `relay_processing_errors_total{component="deliver",reason="corrupt_result"}`) != 0 ||
+		metricValue(t, body, `relay_processing_errors_total{component="workflow",reason="result_conflict"}`) != 0 {
+		t.Fatal(body)
 	}
 }

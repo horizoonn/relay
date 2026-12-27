@@ -42,6 +42,7 @@ type handleFunc func(context.Context, Record) error
 func (f handleFunc) Handle(ctx context.Context, r Record) error { return f(ctx, r) }
 
 func TestConsumerOnlyCommitsContiguousSavedPrefix(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []error{domain.ErrBacklogFull, errors.New("commit database")} {
 		c := &fakeConsumer{records: []Record{{Offset: 10}, {Offset: 11}, {Offset: 12}}}
 		saved := []int64{}
@@ -65,6 +66,7 @@ func TestConsumerOnlyCommitsContiguousSavedPrefix(t *testing.T) {
 }
 
 func TestFailedOffsetCommitClosesSessionBeforeNextPoll(t *testing.T) {
+	t.Parallel()
 	failure := errors.New("lost commit acknowledgement")
 	c := &fakeConsumer{
 		records:   []Record{{Offset: 4}, {Offset: 5}},
@@ -90,6 +92,7 @@ func TestFailedOffsetCommitClosesSessionBeforeNextPoll(t *testing.T) {
 }
 
 func TestLifecycleProgressesWhileRequestBacklogIsFull(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	requestBlocked := make(chan struct{})

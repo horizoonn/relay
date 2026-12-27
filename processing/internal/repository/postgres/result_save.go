@@ -47,7 +47,11 @@ func (t *Tx) SaveResult(
 	}
 	_, err = t.tx.Exec(
 		ctx,
-		`UPDATE processing.runs SET state=$2,result_id=$3,result_hash=$4,result_outcome=$5,updated_at=$6 WHERE run_id=$1`,
+		`
+			UPDATE processing.runs
+			SET state = $2, result_id = $3, result_hash = $4, result_outcome = $5, updated_at = $6
+			WHERE run_id = $1
+		`,
 		run.ID(),
 		run.State(),
 		run.ResultID(),
@@ -80,7 +84,11 @@ func (t *Tx) BindDeliveryJob(ctx context.Context, attempt domain.Attempt, jobID 
 	}
 	_, err = t.tx.Exec(
 		ctx,
-		`UPDATE processing.runs SET delivery_job_id=$2,updated_at=GREATEST(updated_at,now()) WHERE run_id=$1`,
+		`
+			UPDATE processing.runs
+			SET delivery_job_id = $2, updated_at = GREATEST(updated_at, now())
+			WHERE run_id = $1
+		`,
 		run.ID(),
 		jobID,
 	)
@@ -90,102 +98,65 @@ func (t *Tx) BindDeliveryJob(ctx context.Context, attempt domain.Attempt, jobID 
 	return nil
 }
 
-func (t *Tx) SaveExhaustedFetchResult(
-	ctx context.Context,
-	runID uuid.UUID,
-	expectedJobID int64,
-	resultID uuid.UUID,
-	now time.Time,
-) (bool, error) {
-	if runID == uuid.Nil() {
-		return false, domain.ErrInvalidRun
-	}
+func (t *Tx) PrepareExhaustedFetch(
+	ctx context.Context, run domain.Run, expectedJobID int64, resultID uuid.UUID, now time.Time,
+) (func(int64, time.Time) error, error) {
 	payload, hash, err := EncodeResult(domain.RecoveryFailureResult())
 	if err != nil {
-		return false, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, t.repo.operationTimeout)
-	defer cancel()
-	run, err := t.LockRun(ctx, runID)
-	if err != nil {
-		return false, err
+		return nil, err
 	}
 	current := run
 	changed, err := run.RecoverExhaustedFetch(expectedJobID, resultID, hash, now)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if !changed {
 		if run.State() == domain.RunResultPending {
-			if _, readErr := t.GetResult(ctx, run.ID()); readErr != nil {
-				return false, readErr
-			}
+			_, err = t.GetResult(ctx, run.ID())
 		}
-		return false, nil
+		return nil, err
 	}
-	if recoveryErr := t.checkRecoverableJob(ctx, current, domain.PhaseExtract, expectedJobID); recoveryErr != nil {
-		return false, recoveryErr
+	if err := t.checkRecoverableJob(ctx, current, domain.PhaseExtract, expectedJobID); err != nil {
+		return nil, err
 	}
-	resultCreatedAt := now
-	if resultCreatedAt.Before(run.CreatedAt()) {
-		resultCreatedAt = run.CreatedAt()
+	if now.Before(run.CreatedAt()) {
+		now = run.CreatedAt()
 	}
-	if persistErr := t.insertResult(ctx, run.ID(), resultID, payload, hash, resultCreatedAt); persistErr != nil {
-		return false, persistErr
+	if err := t.insertResult(ctx, run.ID(), resultID, payload, hash, now); err != nil {
+		return nil, err
 	}
-	_, err = t.tx.Exec(ctx, `UPDATE processing.runs SET state='result_pending',result_id=$2,result_hash=$3,result_outcome='failed',
- attempt_token=NULL,attempt_phase=NULL,execution_job_id=NULL,execution_attempt=NULL,execution_attempted_at=NULL,
- operation_started=false,updated_at=$4 WHERE run_id=$1`, run.ID(), resultID, hash[:], run.UpdatedAt())
-	if err != nil {
-		return false, fmt.Errorf("record exhausted fetch result: %w", err)
-	}
-	return true, nil
-}
-
-func (t *Tx) BindRecoveredDeliveryJob(
-	ctx context.Context,
-	runID, resultID uuid.UUID,
-	hash [32]byte,
-	jobID int64,
-) error {
-	if runID == uuid.Nil() || resultID == uuid.Nil() || jobID <= 0 {
-		return domain.ErrInvalidAttempt
-	}
-	ctx, cancel := context.WithTimeout(ctx, t.repo.operationTimeout)
-	defer cancel()
-	run, err := t.LockRun(ctx, runID)
-	if err != nil {
-		return err
-	}
-	if _, bindErr := run.BindRecoveredDelivery(resultID, hash, jobID, time.Now().UTC()); bindErr != nil {
-		return bindErr
-	}
-	_, expectedHash, encodeErr := EncodeResult(domain.RecoveryFailureResult())
-	if encodeErr != nil {
-		return encodeErr
-	}
-	if hash != expectedHash {
-		return domain.ErrResultConflict
-	}
-	if cancellationErr := t.checkRunCancellation(ctx, run); cancellationErr != nil {
-		return cancellationErr
-	}
-	if _, readErr := t.GetResult(ctx, run.ID()); readErr != nil {
-		return readErr
-	}
-	if candidateErr := t.checkQueuedJob(ctx, run.ID(), domain.PhaseDeliver, jobID); candidateErr != nil {
-		return candidateErr
-	}
-	_, err = t.tx.Exec(
-		ctx,
-		`UPDATE processing.runs SET delivery_job_id=$2,updated_at=GREATEST(updated_at,now()) WHERE run_id=$1`,
-		run.ID(),
-		jobID,
-	)
-	if err != nil {
-		return fmt.Errorf("bind recovery delivery job: %w", err)
-	}
-	return nil
+	return func(jobID int64, at time.Time) error {
+		if _, err := run.BindRecoveredDelivery(resultID, hash, jobID, at); err != nil {
+			return err
+		}
+		if err := t.checkRunCancellation(ctx, run); err != nil {
+			return err
+		}
+		if err := t.checkQueuedJob(ctx, run.ID(), domain.PhaseDeliver, jobID); err != nil {
+			return err
+		}
+		const query = `
+			UPDATE processing.runs AS r
+			SET state = 'result_pending', result_id = $2, result_hash = $3, result_outcome = 'failed',
+				delivery_job_id = $4, updated_at = $5, attempt_token = NULL, attempt_phase = NULL,
+				execution_job_id = NULL, execution_attempt = NULL, execution_attempted_at = NULL,
+				operation_started = false
+			FROM processing.results AS s
+			WHERE r.run_id = $1 AND r.state = 'pending' AND r.result_id IS NULL
+				AND COALESCE(r.extract_job_id, 0) = $6 AND r.fetch_attempts = $7
+				AND s.run_id = r.run_id AND s.result_id = $2
+				AND s.payload_hash = $3 AND s.quarantined_at IS NULL
+		`
+		tag, err := t.tx.Exec(ctx, query, run.ID(), resultID, hash[:], jobID,
+			run.UpdatedAt(), expectedJobID, domain.MaxFetchAttempts)
+		if err != nil {
+			return fmt.Errorf("bind exhausted fetch result: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return domain.ErrResultConflict
+		}
+		return nil
+	}, nil
 }
 
 func (t *Tx) insertResult(
@@ -197,7 +168,10 @@ func (t *Tx) insertResult(
 ) error {
 	_, err := t.tx.Exec(
 		ctx,
-		`INSERT INTO processing.results(run_id,result_id,schema_version,payload,payload_hash,created_at) VALUES($1,$2,1,$3,$4,$5)`,
+		`
+			INSERT INTO processing.results (run_id, result_id, schema_version, payload, payload_hash, created_at)
+			VALUES ($1, $2, 1, $3, $4, $5)
+		`,
 		runID,
 		resultID,
 		payload,
@@ -205,8 +179,7 @@ func (t *Tx) insertResult(
 		createdAt,
 	)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
 			return domain.ErrResultConflict
 		}
 		return fmt.Errorf("persist processing result: %w", err)

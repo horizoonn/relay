@@ -8,6 +8,7 @@ import (
 )
 
 func TestMetadataNormalization(t *testing.T) {
+	t.Parallel()
 	if got := cleanText("\x00 Hello \n\t world\x01 ", 0, 0); got != "Hello world" {
 		t.Fatalf("got %q", got)
 	}

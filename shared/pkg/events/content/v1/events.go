@@ -67,8 +67,6 @@ func (e ProcessingCompleted) Validate() error {
 	return validateCompletion(e.Outcome, e.SnapshotDecision)
 }
 
-// ItemEnriched is the legacy terminal-outcome contract. Keep decoding/publishing
-// stored v1 messages while producers emit ProcessingCompleted.
 type ItemEnriched ProcessingCompleted
 
 func (e ItemEnriched) Validate() error {

@@ -24,9 +24,8 @@ import (
 )
 
 const (
-	maxMessageBytes     = 1 << 20
-	maxClientTimeout    = 5 * time.Second
-	maxOriginalURLBytes = 8192
+	maxMessageBytes  = 1 << 20
+	maxClientTimeout = 5 * time.Second
 )
 
 type Config struct {
@@ -106,7 +105,7 @@ func (c *Client) Begin(
 		result.Status = workflow.BeginStarted
 		if attempt.Phase == domain.PhaseExtract {
 			result.OriginalURL = response.GetSource().GetOriginalUrl()
-			if result.OriginalURL == "" || len(result.OriginalURL) > maxOriginalURLBytes {
+			if result.OriginalURL == "" || len(result.OriginalURL) > domain.MaxSourceURLBytes {
 				return workflow.BeginResult{}, workflow.ErrInvalidResponse
 			}
 		} else if response.GetSource() != nil {

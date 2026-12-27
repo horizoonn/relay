@@ -23,14 +23,17 @@ func (t *Tx) ScanUnfinishedRuns(ctx context.Context, params domain.RunScanParams
 	}
 	ctx, cancel := context.WithTimeout(ctx, t.repo.operationTimeout)
 	defer cancel()
-	query := `SELECT run_id,item_id,generation,state,created_at FROM processing.runs
- WHERE state NOT IN ('completed','cancelled') AND created_at <= $1`
+	query := `
+		SELECT run_id, item_id, generation, state, created_at
+		FROM processing.runs
+		WHERE state NOT IN ('completed', 'cancelled') AND created_at <= $1
+	`
 	args := []any{params.CreatedThrough, params.Limit + 1}
 	if params.After != nil {
-		query += ` AND (created_at,run_id) > ($3,$4)`
+		query += ` AND (created_at, run_id) > ($3, $4)`
 		args = append(args, params.After.CreatedAt, params.After.RunID)
 	}
-	query += ` ORDER BY created_at,run_id LIMIT $2`
+	query += ` ORDER BY created_at, run_id LIMIT $2`
 	rows, err := t.tx.Query(ctx, query, args...)
 	if err != nil {
 		return domain.RunScanPage{}, fmt.Errorf("query unfinished runs: %w", err)

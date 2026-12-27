@@ -40,6 +40,7 @@ func lifecycleRun(t *testing.T, phase Phase) Run {
 }
 
 func TestDispatchBudgetAndReplay(t *testing.T) {
+	t.Parallel()
 	r := lifecycleRun(t, PhaseExtract)
 	for i := 1; i <= MaxFetchAttempts; i++ {
 		started, err := r.StartOperation(r.state.ActiveAttempt)
@@ -75,18 +76,30 @@ func TestDispatchBudgetAndReplay(t *testing.T) {
 }
 
 func TestTerminalTransitionsPreserveReceipt(t *testing.T) {
+	t.Parallel()
 	r := lifecycleRun(t, PhaseDeliver)
 	original := r
 	wrong := r.state.ActiveAttempt
 	wrong.Token = uuid.New()
-	if _, err := r.Complete(wrong, r.state.ResultID, r.state.ResultHash, time.Now().UTC()); !errors.Is(err, ErrStaleAttempt) {
+	if err := r.CompleteAcknowledged(
+		wrong,
+		r.state.ResultID,
+		r.state.ResultHash,
+		r.state.ResultOutcome,
+		time.Now().UTC(),
+	); !errors.Is(err, ErrInvalidAttempt) {
 		t.Fatal("stale completion accepted", err)
 	}
 	if r != original {
 		t.Fatal("rejected completion mutated run")
 	}
-	changed, err := r.Complete(r.state.ActiveAttempt, r.state.ResultID, r.state.ResultHash, r.CreatedAt().Add(-time.Second))
-	if err != nil || !changed || r.state.State != RunCompleted || !r.CompletedAt().Equal(r.CreatedAt()) {
+	if err := r.CompleteAcknowledged(
+		r.state.ActiveAttempt,
+		r.state.ResultID,
+		r.state.ResultHash,
+		r.state.ResultOutcome,
+		r.CreatedAt().Add(-time.Second),
+	); err != nil || r.state.State != RunCompleted || !r.CompletedAt().Equal(r.CreatedAt()) {
 		t.Fatal("completion failed", err)
 	}
 	if r.state.ResultID != original.state.ResultID ||
@@ -95,15 +108,14 @@ func TestTerminalTransitionsPreserveReceipt(t *testing.T) {
 		t.Fatal("receipt lost")
 	}
 	terminal := r
-	if changed, err := r.Complete(
-		wrong,
+	if err := r.CompleteAcknowledged(
+		r.state.ActiveAttempt,
 		r.state.ResultID,
 		r.state.ResultHash,
+		r.state.ResultOutcome,
 		time.Now().UTC(),
-	); err != nil ||
-		changed ||
-		r != terminal {
-		t.Fatal("terminal receipt replay changed state", err)
+	); !errors.Is(err, ErrStaleAttempt) || r != terminal {
+		t.Fatal("terminal completion accepted again", err)
 	}
 	if changed, err := r.Cancel(time.Now().UTC()); err != nil || changed || r != terminal {
 		t.Fatal("completed state changed by cancellation", err)
@@ -118,17 +130,27 @@ func TestTerminalTransitionsPreserveReceipt(t *testing.T) {
 	if pending.state.ResultHash != original.state.ResultHash {
 		t.Fatal("cancel lost receipt")
 	}
-	if _, err := pending.Complete(
+	if err := pending.CompleteAcknowledged(
 		pending.state.ActiveAttempt,
 		pending.state.ResultID,
 		pending.state.ResultHash,
+		pending.state.ResultOutcome,
+		time.Now().UTC(),
+	); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatal("cancelled run completed", err)
+	}
+	if err := pending.ReconcileReceipt(
+		pending.state.ResultID,
+		pending.state.ResultHash,
+		pending.state.ResultOutcome,
 		time.Now().UTC(),
 	); !errors.Is(err, ErrRunCancelled) {
-		t.Fatal("cancelled run completed", err)
+		t.Fatal("cancelled run reconciled", err)
 	}
 }
 
 func TestAcknowledgedAndReconciledReceipts(t *testing.T) {
+	t.Parallel()
 	run := lifecycleRun(t, PhaseExtract)
 	now := run.CreatedAt()
 	id, hash := uuid.New(), [32]byte{1}
@@ -161,6 +183,7 @@ func TestAcknowledgedAndReconciledReceipts(t *testing.T) {
 }
 
 func TestExhaustedFetchRecoveryPreservesCountersAndRejectsIneligible(t *testing.T) {
+	t.Parallel()
 	run := lifecycleRun(t, PhaseExtract)
 	run.state.FetchAttempts, run.state.OperationStarted = MaxFetchAttempts, true
 	before := run
@@ -236,6 +259,7 @@ func TestExhaustedFetchRecoveryPreservesCountersAndRejectsIneligible(t *testing.
 }
 
 func TestJobReplacementPreservesHistoryAndRejectsInvalidTransitions(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []Phase{PhaseExtract, PhaseDeliver} {
 		t.Run(string(phase), func(t *testing.T) {
 			run := lifecycleRun(t, phase)

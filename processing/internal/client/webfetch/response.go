@@ -99,8 +99,6 @@ func (r *boundedReader) Read(buffer []byte) (int, error) {
 	return n, err
 }
 
-// Transport detaches dial cancellation to allow connection reuse, but preserves
-// context values. Carry the operation context so DNS and TLS cannot outlive it.
 func looksBinary(data []byte) bool {
 	if len(data) == 0 {
 		return false

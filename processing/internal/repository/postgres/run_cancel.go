@@ -25,10 +25,13 @@ func (t *Tx) RecordCancellation(
 	if err := t.lockItem(ctx, itemID); err != nil {
 		return fmt.Errorf("lock cancelled item: %w", err)
 	}
-	_, err := t.tx.Exec(ctx, `INSERT INTO processing.cancellations (item_id,deleted_generation,received_at)
- VALUES ($1,$2,$3) ON CONFLICT (item_id) DO UPDATE SET
- deleted_generation=GREATEST(processing.cancellations.deleted_generation,EXCLUDED.deleted_generation),
- received_at=GREATEST(processing.cancellations.received_at,EXCLUDED.received_at)`, itemID, generation, receivedAt)
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO processing.cancellations (item_id, deleted_generation, received_at)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (item_id) DO UPDATE
+		SET deleted_generation = GREATEST(processing.cancellations.deleted_generation, EXCLUDED.deleted_generation),
+			received_at = GREATEST(processing.cancellations.received_at, EXCLUDED.received_at)
+	`, itemID, generation, receivedAt)
 	if err != nil {
 		return fmt.Errorf("record item cancellation: %w", err)
 	}
@@ -72,14 +75,22 @@ func (t *Tx) CancelDeletedRuns(
 	var generation int64
 	if err := t.tx.QueryRow(
 		ctx,
-		`SELECT deleted_generation FROM processing.cancellations WHERE item_id=$1`,
+		`SELECT deleted_generation FROM processing.cancellations WHERE item_id = $1`,
 		itemID,
 	).Scan(&generation); err != nil {
 		return nil, fmt.Errorf("read deletion boundary: %w", err)
 	}
-	rows, err := t.tx.Query(ctx, `SELECT `+runColumns+` FROM processing.runs r WHERE item_id=$1 AND generation <= $2
- AND (state NOT IN ('completed','cancelled') OR EXISTS(SELECT 1 FROM processing.results s WHERE s.run_id=r.run_id))
- ORDER BY generation,run_id LIMIT $3 FOR UPDATE`, itemID, generation, limit)
+	rows, err := t.tx.Query(ctx, `SELECT `+runColumns+`
+		FROM processing.runs r
+		WHERE item_id = $1 AND generation <= $2
+			AND (
+				state NOT IN ('completed', 'cancelled')
+				OR EXISTS (SELECT 1 FROM processing.results s WHERE s.run_id = r.run_id)
+			)
+		ORDER BY generation, run_id
+		LIMIT $3
+		FOR UPDATE
+	`, itemID, generation, limit)
 	if err != nil {
 		return nil, fmt.Errorf("select deleted runs: %w", err)
 	}
@@ -110,7 +121,11 @@ func (t *Tx) CancelDeletedRuns(
 func (t *Tx) persistTerminal(ctx context.Context, run domain.Run) error {
 	_, err := t.tx.Exec(
 		ctx,
-		`UPDATE processing.runs SET state=$2,completed_at=$3,updated_at=$4 WHERE run_id=$1`,
+		`
+			UPDATE processing.runs
+			SET state = $2, completed_at = $3, updated_at = $4
+			WHERE run_id = $1
+		`,
 		run.ID(),
 		run.State(),
 		run.CompletedAt(),
@@ -119,7 +134,7 @@ func (t *Tx) persistTerminal(ctx context.Context, run domain.Run) error {
 	if err != nil {
 		return fmt.Errorf("record terminal run: %w", err)
 	}
-	if _, err := t.tx.Exec(ctx, `DELETE FROM processing.results WHERE run_id=$1`, run.ID()); err != nil {
+	if _, err := t.tx.Exec(ctx, `DELETE FROM processing.results WHERE run_id = $1`, run.ID()); err != nil {
 		return fmt.Errorf("clean terminal payload: %w", err)
 	}
 	return nil

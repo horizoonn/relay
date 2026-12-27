@@ -8,6 +8,7 @@ import (
 )
 
 func TestResultValidate(t *testing.T) {
+	t.Parallel()
 	valid := Result{
 		Outcome:          OutcomeReady,
 		Metadata:         Metadata{Title: "Useful title"},
@@ -109,6 +110,7 @@ func TestResultValidate(t *testing.T) {
 }
 
 func TestTerminalResultShapes(t *testing.T) {
+	t.Parallel()
 	valid := []Result{
 		{
 			Outcome:          OutcomeFailed,
@@ -172,6 +174,7 @@ func TestTerminalResultShapes(t *testing.T) {
 }
 
 func TestWorkerFailureCodesAreClosed(t *testing.T) {
+	t.Parallel()
 	for _, code := range []ErrorCode{
 		ErrorInvalidURL,
 		ErrorBlockedDestination,

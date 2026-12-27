@@ -22,9 +22,7 @@ func classifyError(ctx context.Context, err error) error {
 	if failure, ok := errors.AsType[*FetchError](err); ok {
 		return failure
 	}
-	var timeout net.Error
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) ||
-		(errors.As(err, &timeout) && timeout.Timeout()) {
+	if timeout, ok := errors.AsType[net.Error](err); errors.Is(ctx.Err(), context.DeadlineExceeded) || (ok && timeout.Timeout()) {
 		return &FetchError{
 			Code:      domain.ErrorFetchTimeout,
 			Retryable: true,
@@ -36,8 +34,8 @@ func classifyError(ctx context.Context, err error) error {
 			Retryable: !dns.IsNotFound,
 		}
 	}
-	var connection *net.OpError
-	retryable := errors.As(err, &connection) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+	_, connErr := errors.AsType[*net.OpError](err)
+	retryable := connErr || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 	return &FetchError{
 		Code:      domain.ErrorFetchUnavailable,
 		Retryable: retryable,

@@ -37,6 +37,7 @@ func fixture(t *testing.T, name string) domain.Result {
 }
 
 func TestArticleMetadataTextAndStructure(t *testing.T) {
+	t.Parallel()
 	result := fixture(t, "article-ru.html")
 	if result.Outcome != domain.OutcomeReady || !result.Coverage.BodyAvailable || !result.Coverage.MetadataAvailable {
 		t.Fatalf("unexpected result: %+v", result)
@@ -77,6 +78,7 @@ func TestArticleMetadataTextAndStructure(t *testing.T) {
 }
 
 func TestCardWithoutBodyIsReady(t *testing.T) {
+	t.Parallel()
 	result := fixture(t, "card-only.html")
 	if result.Outcome != domain.OutcomeReady ||
 		result.Coverage.BodyAvailable ||
@@ -92,6 +94,7 @@ func TestCardWithoutBodyIsReady(t *testing.T) {
 }
 
 func TestShortContentAndNegativePages(t *testing.T) {
+	t.Parallel()
 	short := fixture(t, "short.html")
 	if !short.Coverage.BodyAvailable || !strings.Contains(short.PlainText, "Повторы безопасны.") {
 		t.Fatalf("short useful text rejected: %+v", short)
@@ -114,6 +117,7 @@ func TestShortContentAndNegativePages(t *testing.T) {
 }
 
 func TestHostnameAndCanonicalDoNotMakeEmptyPageUseful(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		"",
 		"<html><body></body></html>",
@@ -127,6 +131,7 @@ func TestHostnameAndCanonicalDoNotMakeEmptyPageUseful(t *testing.T) {
 }
 
 func TestMetadataPriorityAndInvalidFallbacks(t *testing.T) {
+	t.Parallel()
 	result := parseSource(
 		t,
 		`<html><head><title>HTML</title><meta property="og:title" content="  "><meta name="twitter:title" content="Twitter &amp; title"><meta property="og:image" content="javascript:alert(1)"><meta name="twitter:image" content="../good.png"><meta property="og:description" content="  First  description  "><meta property="og:description" content="Second"><meta name="author" content="  HTML Author "><link rel="canonical" href="https://user:pass@evil.example/a"><link rel="canonical" href="/canonical"><base href="https://evil.example/"></head><body></body></html>`,
@@ -141,6 +146,7 @@ func TestMetadataPriorityAndInvalidFallbacks(t *testing.T) {
 }
 
 func TestStructuredMetadataFallbackPriority(t *testing.T) {
+	t.Parallel()
 	structured := `<script type="application/ld+json">{"@type":"Article","headline":"Structured title","description":"Structured description","author":{"name":"Structured author"},"publisher":{"name":"Structured publisher"},"datePublished":"2026-10-09T10:00:00Z"}</script>`
 	for _, test := range []struct {
 		name, extra, title, description, site string
@@ -192,6 +198,7 @@ func TestStructuredMetadataFallbackPriority(t *testing.T) {
 }
 
 func TestPublicationTimeIsUnambiguous(t *testing.T) {
+	t.Parallel()
 	for _, date := range []string{"01/02/2026", "2026-10-09", "2026-10-09T12:00:00", "0000-01-01T00:00:00Z", "bad"} {
 		result := parseSource(t, `<title>Useful page</title><meta property="article:published_time" content="`+date+`">`)
 		if !result.Metadata.PublishedAt.IsZero() {
@@ -208,6 +215,7 @@ func TestPublicationTimeIsUnambiguous(t *testing.T) {
 }
 
 func TestOutputBoundsAndUTF8(t *testing.T) {
+	t.Parallel()
 	source := `<title>` + strings.Repeat("Я", 600) + `</title><meta name="description" content="` + strings.Repeat("я", 5000) + `"><article><p>` + strings.Repeat("Содержательный текст про транзакции и очередь. ", 7000) + `</p></article>`
 	result := parseSource(t, source)
 	if utf8.RuneCountInString(result.Metadata.Title) != domain.MaxTitleRunes ||
@@ -223,6 +231,7 @@ func TestOutputBoundsAndUTF8(t *testing.T) {
 }
 
 func TestParseInvalidInputAndCancellation(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"file:///etc/passwd", "https://user:pass@example.com/", "/relative"} {
 		_, err := Parse(t.Context(), target, []byte("<p>test</p>"))
 		if !errors.Is(err, ErrInvalidInput) {
@@ -244,6 +253,7 @@ func TestParseInvalidInputAndCancellation(t *testing.T) {
 }
 
 func TestNavigationBodyRejectedButCardRetained(t *testing.T) {
+	t.Parallel()
 	result := parseSource(
 		t,
 		`<title>Useful repository card</title><meta name="description" content="Project source code"><body><ul><li><a href="/home">Home</a></li><li><a href="/login">Login</a></li><li><a href="/help">Help</a></li></ul></body>`,
@@ -257,6 +267,7 @@ func TestNavigationBodyRejectedButCardRetained(t *testing.T) {
 }
 
 func TestRealSiteNameMetadataIsUseful(t *testing.T) {
+	t.Parallel()
 	result := parseSource(t, `<meta property="og:site_name" content="Relay Notes">`)
 	if result.Outcome != domain.OutcomeReady || result.Metadata.SiteName != "Relay Notes" {
 		t.Fatalf("real metadata lost: %+v", result)
@@ -264,6 +275,7 @@ func TestRealSiteNameMetadataIsUseful(t *testing.T) {
 }
 
 func TestWhitespacePrefixDoesNotBecomeTruncatedBody(t *testing.T) {
+	t.Parallel()
 	source := `<title>Code example</title><article><pre><code>` + strings.Repeat(" ", domain.MaxTextBytes+1) + `useful_code()</code></pre></article>`
 	result := parseSource(t, source)
 	if result.Outcome != domain.OutcomeReady ||
@@ -275,6 +287,7 @@ func TestWhitespacePrefixDoesNotBecomeTruncatedBody(t *testing.T) {
 }
 
 func TestLoginWithoutGenericTitleAndCloudflareError(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`<title>Company portal</title><meta name="description" content="Welcome"><body><form><p>Enter credentials.</p><input type="PASSWORD"></form></body>`,
 		`<title>Attention Required! | Cloudflare</title><meta name="description" content="Protection"><body><p>Please complete the security check.</p></body>`,

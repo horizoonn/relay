@@ -7,6 +7,7 @@ import (
 )
 
 func TestStreamCaps(t *testing.T) {
+	t.Parallel()
 	for _, retain := range []bool{false, true} {
 		cancelled := false
 		sink := limitedOutput{

@@ -31,9 +31,10 @@ const (
 	MaxOutputBytes = 2 << 20
 	MaxStderrBytes = 32 << 10
 
-	parserTimeout = 3 * time.Second
-	parserSlots   = 2
-	pipeWaitDelay = 100 * time.Millisecond
+	parserTimeout  = 3 * time.Second
+	parserSlots    = 2
+	pipeWaitDelay  = 100 * time.Millisecond
+	parserMemLimit = "128MiB"
 )
 
 var (
@@ -99,7 +100,7 @@ func Serve(ctx context.Context, finalURL string, input io.Reader, output io.Writ
 
 func ValidateInput(finalURL string, html []byte) error {
 	target, err := url.Parse(finalURL)
-	if err != nil || len(finalURL) > 4096 || !utf8.ValidString(finalURL) ||
+	if err != nil || len(finalURL) > domain.MaxFinalURLBytes || !utf8.ValidString(finalURL) ||
 		strings.ContainsFunc(finalURL, unicode.IsControl) ||
 		(target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" ||
 		target.User != nil || target.Opaque != "" || len(html) > MaxHTMLBytes || !utf8.Valid(html) {
@@ -191,7 +192,7 @@ func (c *Client) newCommand(ctx context.Context, finalURL string) *exec.Cmd {
 		return c.command(ctx, finalURL)
 	}
 	command := exec.CommandContext(ctx, c.executable, Mode) //nolint:gosec // Fixed own executable from os.Executable; no user-selected command or arguments.
-	command.Env = []string{"GOMAXPROCS=1", FinalURLEnv + "=" + finalURL}
+	command.Env = []string{"GOMAXPROCS=1", "GOMEMLIMIT=" + parserMemLimit, FinalURLEnv + "=" + finalURL}
 	return command
 }
 

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 	"uuid"
@@ -15,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/horizoonn/relay/platform/pkg/testutil"
+
 	"github.com/horizoonn/relay/processing/internal/domain"
 	"github.com/horizoonn/relay/processing/internal/repository/postgres"
 	"github.com/horizoonn/relay/processing/internal/repository/riverqueue"
@@ -22,19 +23,7 @@ import (
 
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("RELAY_PROCESSING_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("RELAY_PROCESSING_TEST_DATABASE_URL must point to an isolated migrated Processing database")
-	}
-	pool, err := pgxpool.New(t.Context(), dsn)
-	if err != nil {
-		t.Fatal("invalid test connection settings")
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal("test PostgreSQL unavailable")
-	}
-	return pool
+	return testutil.OpenPool(t, "RELAY_PROCESSING_TEST_DATABASE_URL")
 }
 
 func testRepo(t *testing.T, pool *pgxpool.Pool) (*postgres.Repository, *riverqueue.Queue) {
@@ -114,10 +103,12 @@ func counts(t *testing.T, pool *pgxpool.Pool, run domain.Run) (int, int, int) {
 	var inbox, runs, jobs int
 	err := pool.QueryRow(
 		t.Context(),
-		`SELECT
- (SELECT count(*) FROM processing.inbox WHERE item_id=$1),
- (SELECT count(*) FROM processing.runs WHERE item_id=$1),
- (SELECT count(*) FROM processing.river_job WHERE args->>'run_id'=$2)`,
+		`
+			SELECT
+				(SELECT count(*) FROM processing.inbox WHERE item_id = $1),
+				(SELECT count(*) FROM processing.runs WHERE item_id = $1),
+				(SELECT count(*) FROM processing.river_job WHERE args->>'run_id' = $2)
+		`,
 		run.ItemID(),
 		run.ID().String(),
 	).Scan(&inbox, &runs, &jobs)
@@ -333,8 +324,13 @@ func TestAdmissionSoftCapAndDuplicatesBypassIt(t *testing.T) {
 	cleanupRun(t, pool, seed)
 	_, err := pool.Exec(
 		t.Context(),
-		`INSERT INTO processing.runs(run_id,item_id,generation,operation,state,created_at,updated_at)
- SELECT gen_random_uuid(),$1,n,'extract_web','pending',now(),now() FROM generate_series(1,$2) n`,
+		`
+			INSERT INTO processing.runs (
+				run_id, item_id, generation, operation, state, created_at, updated_at
+			)
+			SELECT gen_random_uuid(), $1, n, 'extract_web', 'pending', now(), now()
+			FROM generate_series(1, $2) n
+		`,
 		seed.ItemID(),
 		domain.MaxUnfinishedRuns,
 	)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestRunExecutionReplayAndTakeover(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	run, err := domain.NewRun(uuid.New(), uuid.New(), 1, now)
 	if err != nil {
@@ -72,6 +73,7 @@ func TestRunExecutionReplayAndTakeover(t *testing.T) {
 }
 
 func TestRunRestorationProtectsStateAndRequiresCompletedReceipt(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	run, err := domain.NewRun(uuid.New(), uuid.New(), 1, now)
 	if err != nil {
@@ -94,6 +96,7 @@ func TestRunRestorationProtectsStateAndRequiresCompletedReceipt(t *testing.T) {
 }
 
 func TestRunDeliveryBindingAndExecution(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	run, err := domain.NewRun(uuid.New(), uuid.New(), 1, now)
 	if err != nil {

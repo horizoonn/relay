@@ -1,10 +1,11 @@
 package riverqueue
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,9 +35,6 @@ func StampExecution(ctx context.Context, execution domain.Execution) error {
 	})
 }
 
-// ExecutionDriver adds only execution fencing to River v0.49 state reports.
-// All scheduling mutations remain SDK operations. River's driver API is unstable;
-// upgrades require the real two-worker takeover/completion regression tests.
 type ExecutionDriver struct {
 	*riverpgxv5.Driver
 	pool *pgxpool.Pool
@@ -101,7 +99,7 @@ func (t *executionTx) JobSetStateIfRunningMany(
 	for i := range indices {
 		indices[i] = i
 	}
-	sort.Slice(indices, func(i, j int) bool { return p.ID[indices[i]] < p.ID[indices[j]] })
+	slices.SortFunc(indices, func(a, b int) int { return cmp.Compare(p.ID[a], p.ID[b]) })
 	keep := make([]bool, n)
 	for _, i := range indices {
 		var stampEnvelope struct {
@@ -121,7 +119,7 @@ func (t *executionTx) JobSetStateIfRunningMany(
 		var attemptedAt *time.Time
 		err := t.tx.QueryRow(
 			ctx,
-			`SELECT state::text,attempt,attempted_at FROM processing.river_job WHERE id=$1 FOR UPDATE`,
+			`SELECT state::text, attempt, attempted_at FROM processing.river_job WHERE id = $1 FOR UPDATE`,
 			p.ID[i],
 		).Scan(&state, &attempt, &attemptedAt)
 		if errors.Is(err, pgx.ErrNoRows) {

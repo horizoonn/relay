@@ -8,6 +8,7 @@ import (
 )
 
 func TestPasswordlessAuthenticationScreensAreNotUsefulCards(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`<title>Sign in</title><meta name="description" content="Sign in to continue"><main><h1>Sign in</h1><form action="/oauth/google"><button>Continue with Google</button></form></main>`,
 		`<title>Войти</title><meta name="description" content="Вход"><main><a href="/sso">Войти через Google</a></main>`,
@@ -27,6 +28,7 @@ func TestPasswordlessAuthenticationScreensAreNotUsefulCards(t *testing.T) {
 }
 
 func TestAuthenticationControlsPreserveRealArticlesAndMetadata(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`<title>API documentation</title><nav><a href="/oauth/google">Continue with Google</a></nav><main><p>Use a signed token to authenticate API requests.</p><pre><code>client.Authenticate(token)</code></pre></main>`,
 		`<title>Sign in</title><article><p>This guide explains passwordless authentication and its security properties.</p><p>Use a random one-time token and validate its expiry before accepting the request.</p><pre><code>verify(token)</code></pre></article><form action="/oauth/google"><button>Continue with Google</button></form>`,
@@ -43,6 +45,7 @@ func TestAuthenticationControlsPreserveRealArticlesAndMetadata(t *testing.T) {
 }
 
 func TestAuthenticationSignalsRequireVisibleControls(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`<title>Sign in</title><article><p>A short guide to signing in with a token.</p></article><nav><button>Continue with Google</button></nav>`,
 		`<title>Sign in</title><meta name="description" content="Authentication documentation"><div hidden><input type="email"></div>`,
@@ -60,6 +63,7 @@ func TestAuthenticationSignalsRequireVisibleControls(t *testing.T) {
 }
 
 func TestCachedContentMatchersPreserveAncestorFiltering(t *testing.T) {
+	t.Parallel()
 	result := parseSource(
 		t,
 		`<title>Short note</title><nav>`+strings.Repeat(`<p>Navigation</p>`, 1000)+`</nav><article><p>Useful text after navigation.</p></article>`,

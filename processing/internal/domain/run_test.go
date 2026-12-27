@@ -8,6 +8,7 @@ import (
 )
 
 func TestRunValidation(t *testing.T) {
+	t.Parallel()
 	run, err := NewRun(uuid.New(), uuid.New(), 1, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +96,7 @@ func TestRunValidation(t *testing.T) {
 }
 
 func TestInboxValidation(t *testing.T) {
+	t.Parallel()
 	receipt := InboxReceipt{
 		EventID:     uuid.New(),
 		EventType:   EventProcessingRequested,

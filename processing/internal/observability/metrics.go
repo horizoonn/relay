@@ -19,26 +19,31 @@ type Stats struct {
 	Pending       QueueStats
 	ResultPending QueueStats
 	Payloads      QueueStats
+	Quarantined   QueueStats
 }
 
 var _ prometheus.Collector = (*Metrics)(nil)
 
 type Metrics struct {
-	registry   *prometheus.Registry
-	read       func(context.Context) (Stats, error)
-	up         *prometheus.Desc
-	runs       *prometheus.Desc
-	age        *prometheus.Desc
-	payloads   *prometheus.Desc
-	payloadAge *prometheus.Desc
-	duration   *prometheus.HistogramVec
-	inflight   *prometheus.GaugeVec
-	retries    *prometheus.CounterVec
-	ingestion  *prometheus.CounterVec
-	repairs    *prometheus.CounterVec
-	cleanup    *prometheus.CounterVec
-	removed    *prometheus.CounterVec
-	errors     *prometheus.CounterVec
+	Registry      *prometheus.Registry
+	read          func(context.Context) (Stats, error)
+	up            *prometheus.Desc
+	runs          *prometheus.Desc
+	age           *prometheus.Desc
+	payloads      *prometheus.Desc
+	payloadAge    *prometheus.Desc
+	duration      *prometheus.HistogramVec
+	inflight      *prometheus.GaugeVec
+	retries       *prometheus.CounterVec
+	ingestion     *prometheus.CounterVec
+	repairs       *prometheus.CounterVec
+	cleanup       *prometheus.CounterVec
+	removed       *prometheus.CounterVec
+	errors        *prometheus.CounterVec
+	quarantine    *prometheus.Desc
+	quarantineAge *prometheus.Desc
+	rejections    prometheus.Counter
+	kafkaErrors   *prometheus.CounterVec
 }
 
 func New(read func(context.Context) (Stats, error)) *Metrics {
@@ -52,10 +57,16 @@ func New(read func(context.Context) (Stats, error)) *Metrics {
 		}, labels)
 	}
 	m := &Metrics{
-		registry: prometheus.NewRegistry(),
-		read:     read,
-		up:       desc("snapshot_up", "Whether the database metrics snapshot succeeded."),
-		runs:     desc("runs", "Unfinished application runs by state.", "state"),
+		Registry:      prometheus.NewRegistry(),
+		read:          read,
+		quarantine:    desc("quarantined_results", "Processing results paused for manual recovery."),
+		quarantineAge: desc("oldest_quarantined_age_seconds", "Age since the oldest active quarantine began."),
+		rejections: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "relay_processing_result_rejections_total", Help: "Explicit Content result rejections, including retries.",
+		}),
+		kafkaErrors: counter("kafka_errors_total", "Kafka consumer failures excluding shutdown.", "phase"),
+		up:          desc("snapshot_up", "Whether the database metrics snapshot succeeded."),
+		runs:        desc("runs", "Unfinished application runs by state.", "state"),
 		age: desc(
 			"oldest_run_age_seconds",
 			"Oldest pending creation or result creation age; zero when empty.",
@@ -88,12 +99,16 @@ func New(read func(context.Context) (Stats, error)) *Metrics {
 		removed: counter("cleanup_removed_total", "Rows removed by committed technical retention batches.", "kind"),
 		errors:  counter("errors_total", "Unrecoverable processing errors by component and reason.", "component", "reason"),
 	}
-	m.registry.MustRegister(m, m.duration, m.inflight, m.retries, m.ingestion, m.repairs, m.cleanup, m.removed, m.errors)
+	m.errors.WithLabelValues("deliver", "corrupt_result")
+	m.errors.WithLabelValues("workflow", "result_conflict")
+	m.kafkaErrors.WithLabelValues("poll")
+	m.kafkaErrors.WithLabelValues("commit")
+	m.Registry.MustRegister(m, m.duration, m.inflight, m.retries, m.ingestion, m.repairs, m.cleanup, m.removed, m.errors, m.rejections, m.kafkaErrors)
 	return m
 }
 
 func (m *Metrics) Handler() http.Handler {
-	return httpmetrics.Handler(m.registry)
+	return httpmetrics.Handler(m.Registry)
 }
 
 func (m *Metrics) Describe(ch chan<- *prometheus.Desc) {
@@ -102,7 +117,7 @@ func (m *Metrics) Describe(ch chan<- *prometheus.Desc) {
 		m.runs,
 		m.age,
 		m.payloads,
-		m.payloadAge,
+		m.payloadAge, m.quarantine, m.quarantineAge,
 	} {
 		ch <- desc
 	}
@@ -117,6 +132,8 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 		return
 	}
 	ch <- prometheus.MustNewConstMetric(m.up, prometheus.GaugeValue, 1)
+	ch <- prometheus.MustNewConstMetric(m.quarantine, prometheus.GaugeValue, float64(snapshot.Quarantined.Count))
+	ch <- prometheus.MustNewConstMetric(m.quarantineAge, prometheus.GaugeValue, age(snapshot.Quarantined.OldestAt))
 	for state, queue := range map[string]QueueStats{
 		"pending":        snapshot.Pending,
 		"result_pending": snapshot.ResultPending,
@@ -186,4 +203,16 @@ func (m *Metrics) ObserveError(component, reason string) {
 		return
 	}
 	m.errors.WithLabelValues(component, reason).Inc()
+}
+
+func (m *Metrics) ObserveRejection() {
+	if m != nil {
+		m.rejections.Inc()
+	}
+}
+
+func (m *Metrics) ObserveKafkaError(phase string) {
+	if m != nil {
+		m.kafkaErrors.WithLabelValues(phase).Inc()
+	}
 }

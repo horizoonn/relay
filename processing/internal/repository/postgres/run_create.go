@@ -28,7 +28,12 @@ func (t *Tx) CreateRun(ctx context.Context, run domain.Run) (bool, error) {
 	var cancelled bool
 	err = t.tx.QueryRow(
 		ctx,
-		`SELECT EXISTS(SELECT 1 FROM processing.cancellations WHERE item_id=$1 AND deleted_generation >= $2)`,
+		`
+			SELECT EXISTS (
+				SELECT 1 FROM processing.cancellations
+				WHERE item_id = $1 AND deleted_generation >= $2
+			)
+		`,
 		run.ItemID(),
 		run.Generation(),
 	).Scan(&cancelled)
@@ -39,7 +44,7 @@ func (t *Tx) CreateRun(ctx context.Context, run domain.Run) (bool, error) {
 		return false, domain.ErrRunCancelled
 	}
 	var unfinished int
-	err = t.tx.QueryRow(ctx, `SELECT count(*) FROM processing.runs WHERE state NOT IN ('completed','cancelled')`).Scan(&unfinished)
+	err = t.tx.QueryRow(ctx, `SELECT count(*) FROM processing.runs WHERE state NOT IN ('completed', 'cancelled')`).Scan(&unfinished)
 	if err != nil {
 		return false, fmt.Errorf("count unfinished runs: %w", err)
 	}
@@ -48,8 +53,10 @@ func (t *Tx) CreateRun(ctx context.Context, run domain.Run) (bool, error) {
 	}
 	_, err = t.tx.Exec(
 		ctx,
-		`INSERT INTO processing.runs (run_id,item_id,generation,operation,state,created_at,updated_at)
- VALUES ($1,$2,$3,$4,'pending',$5,$6)`,
+		`
+			INSERT INTO processing.runs (run_id, item_id, generation, operation, state, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'pending', $5, $6)
+		`,
 		run.ID(),
 		run.ItemID(),
 		run.Generation(),
@@ -67,8 +74,11 @@ func (t *Tx) existingRun(ctx context.Context, run domain.Run) (bool, error) {
 	var id, itemID uuid.UUID
 	var generation int64
 	var operation string
-	rows, err := t.tx.Query(ctx, `SELECT run_id,item_id,generation,operation FROM processing.runs
- WHERE run_id=$1 OR (item_id=$2 AND generation=$3 AND operation=$4)`, run.ID(), run.ItemID(), run.Generation(), run.Operation())
+	rows, err := t.tx.Query(ctx, `
+		SELECT run_id, item_id, generation, operation
+		FROM processing.runs
+		WHERE run_id = $1 OR (item_id = $2 AND generation = $3 AND operation = $4)
+	`, run.ID(), run.ItemID(), run.Generation(), run.Operation())
 	if err != nil {
 		return false, fmt.Errorf("query run identity: %w", err)
 	}
@@ -115,7 +125,11 @@ func (t *Tx) BindExtractJob(ctx context.Context, runID uuid.UUID, jobID int64) e
 	}
 	_, err = t.tx.Exec(
 		ctx,
-		`UPDATE processing.runs SET extract_job_id=$2,updated_at=GREATEST(updated_at,now()) WHERE run_id=$1`,
+		`
+			UPDATE processing.runs
+			SET extract_job_id = $2, updated_at = GREATEST(updated_at, now())
+			WHERE run_id = $1
+		`,
 		runID,
 		jobID,
 	)

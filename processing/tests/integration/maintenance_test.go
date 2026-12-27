@@ -83,8 +83,14 @@ func TestRetentionBatchBoundaryAndRollback(t *testing.T) {
 	})
 	if _, err := pool.Exec(
 		t.Context(),
-		`INSERT INTO processing.inbox(event_id,event_type,item_id,item_version,run_id,generation,deleted_generation,received_at)
- SELECT gen_random_uuid(),'content.item.deleted.v1',$1,n,NULL,0,n,$2 FROM generate_series(1,103) n`,
+		`
+			INSERT INTO processing.inbox (
+				event_id, event_type, item_id, item_version, run_id, generation, deleted_generation,
+				received_at
+			)
+			SELECT gen_random_uuid(), 'content.item.deleted.v1', $1, n, NULL, 0, n, $2
+			FROM generate_series(1, 103) n
+		`,
 		itemID,
 		cutoff.Add(-time.Microsecond),
 	); err != nil {
@@ -92,8 +98,13 @@ func TestRetentionBatchBoundaryAndRollback(t *testing.T) {
 	}
 	if _, err := pool.Exec(
 		t.Context(),
-		`INSERT INTO processing.inbox(event_id,event_type,item_id,item_version,run_id,generation,deleted_generation,received_at)
- VALUES(gen_random_uuid(),'content.item.deleted.v1',$1,104,NULL,0,104,$2)`,
+		`
+			INSERT INTO processing.inbox (
+				event_id, event_type, item_id, item_version, run_id, generation, deleted_generation,
+				received_at
+			)
+			VALUES (gen_random_uuid(), 'content.item.deleted.v1', $1, 104, NULL, 0, 104, $2)
+		`,
 		itemID,
 		cutoff,
 	); err != nil {

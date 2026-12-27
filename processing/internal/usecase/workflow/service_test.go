@@ -30,6 +30,7 @@ func (s *testStore) WithinTransaction(
 }
 
 type testTransaction struct {
+	rejections int
 	Transaction
 	run        domain.Run
 	saved      *domain.Result
@@ -160,6 +161,7 @@ func scrapeMetrics(t *testing.T, m *observability.Metrics) string {
 }
 
 func TestExtractionOutcomeAndRetryBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name      string
 		previous  int
@@ -268,6 +270,7 @@ func TestExtractionOutcomeAndRetryBoundaries(t *testing.T) {
 }
 
 func TestBeginOutageDoesNotChargeFetchAndFloorRestores(t *testing.T) {
+	t.Parallel()
 	run, _ := domain.NewRun(uuid.New(), uuid.New(), 1, time.Now().UTC())
 	tx := &testTransaction{
 		run:     run,
@@ -308,6 +311,7 @@ func TestBeginOutageDoesNotChargeFetchAndFloorRestores(t *testing.T) {
 }
 
 func TestDeliveryCombinesLoadAndStartInOneTxAndHandlesLostAck(t *testing.T) {
+	t.Parallel()
 	run, _ := domain.NewRun(uuid.New(), uuid.New(), 1, time.Now().UTC())
 	stored := domain.StoredResult{
 		RunID:  run.ID(),
@@ -369,6 +373,7 @@ func TestDeliveryCombinesLoadAndStartInOneTxAndHandlesLostAck(t *testing.T) {
 }
 
 func TestCorruptResultAndConflictingReceiptReturnErrorsAndRecordMetrics(t *testing.T) {
+	t.Parallel()
 	run, _ := domain.NewRun(uuid.New(), uuid.New(), 1, time.Now().UTC())
 	stored := domain.StoredResult{
 		RunID:  run.ID(),
@@ -439,6 +444,7 @@ func TestCorruptResultAndConflictingReceiptReturnErrorsAndRecordMetrics(t *testi
 }
 
 func TestFetchMetricsBoundLabelsAndReleaseOnPanic(t *testing.T) {
+	t.Parallel()
 	metrics := observability.New(func(context.Context) (observability.Stats, error) {
 		return observability.Stats{}, nil
 	})
@@ -481,4 +487,25 @@ func restoredRun(t *testing.T, snapshot domain.RunSnapshot) domain.Run {
 		t.Fatal(err)
 	}
 	return run
+}
+
+func (t *testTransaction) RecordResultRejection(context.Context, domain.Attempt) (int, error) {
+	t.rejections++
+	return t.rejections, nil
+}
+
+func TestResultRejectionBackoffAndQuarantine(t *testing.T) {
+	t.Parallel()
+	store := &testStore{tx: &testTransaction{}}
+	svc := NewService(store, nil, nil, nil, nil, nil)
+	for _, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute} {
+		result, err := svc.rejectResult(t.Context(), domain.Attempt{})
+		if !errors.Is(err, ErrResultRejected) || result.RetryAfter != delay {
+			t.Fatalf("retry=%v err=%v", result, err)
+		}
+	}
+	result, err := svc.rejectResult(t.Context(), domain.Attempt{})
+	if !errors.Is(err, domain.ErrResultQuarantined) || result.RetryAfter != 0 || classifyFailure(t.Context(), err) != "quarantined" {
+		t.Fatalf("result=%v err=%v outcome=%s", result, err, classifyFailure(t.Context(), err))
+	}
 }

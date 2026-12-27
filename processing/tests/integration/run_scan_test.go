@@ -42,8 +42,13 @@ func seedScanRun(t *testing.T, pool *pgxpool.Pool, state domain.RunState, at tim
 	run = restoreRunForTest(t, snapshot)
 	_, err = pool.Exec(
 		t.Context(),
-		`INSERT INTO processing.runs(run_id,item_id,generation,operation,state,result_id,result_hash,result_outcome,created_at,updated_at,completed_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10)`,
+		`
+			INSERT INTO processing.runs (
+				run_id, item_id, generation, operation, state, result_id, result_hash,
+				result_outcome, created_at, updated_at, completed_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
+		`,
 		run.ID(),
 		run.ItemID(),
 		run.Generation(),
@@ -267,7 +272,12 @@ func TestUnfinishedRunScanDoesNotLockOrMutateRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	replacementErr := repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
-		return tx.LockJobReplacement(ctx, page.Runs[0].RunID, domain.PhaseExtract, 0)
+		locked, lockErr := tx.LockRun(ctx, page.Runs[0].RunID)
+		if lockErr != nil {
+			return lockErr
+		}
+		_, lockErr = tx.PrepareJobReplacement(ctx, locked, domain.PhaseExtract, 0)
+		return lockErr
 	})
 	if !errors.Is(replacementErr, domain.ErrRunCancelled) {
 		t.Fatal("stale scan bypassed deletion guard", replacementErr)
@@ -346,10 +356,17 @@ func TestUnfinishedRunScanHasUsablePartialIndexWithTerminalHistory(t *testing.T)
 	cleanupRun(t, pool, group)
 	_, err := pool.Exec(
 		t.Context(),
-		`INSERT INTO processing.runs(run_id,item_id,generation,operation,state,created_at,updated_at,completed_at)
- SELECT gen_random_uuid(),$1,n,'extract_web',CASE WHEN n<=100 THEN 'pending' ELSE 'cancelled' END,
- $2::timestamptz-n*interval '1 second',$2::timestamptz-n*interval '1 second',
- CASE WHEN n<=100 THEN NULL ELSE $2::timestamptz END FROM generate_series(1,5100) n`,
+		`
+			INSERT INTO processing.runs (
+				run_id, item_id, generation, operation, state, created_at, updated_at, completed_at
+			)
+			SELECT gen_random_uuid(), $1, n, 'extract_web',
+				CASE WHEN n <= 100 THEN 'pending' ELSE 'cancelled' END,
+				$2::timestamptz - n * interval '1 second',
+				$2::timestamptz - n * interval '1 second',
+				CASE WHEN n <= 100 THEN NULL ELSE $2::timestamptz END
+			FROM generate_series(1, 5100) n
+		`,
 		group.ItemID(),
 		at,
 	)
@@ -370,14 +387,18 @@ func TestUnfinishedRunScanHasUsablePartialIndexWithTerminalHistory(t *testing.T)
 		}
 	}
 	for _, after := range []*domain.RunScanCursor{nil, page.Next} {
-		query := `EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT run_id,item_id,generation,state,created_at FROM processing.runs
- WHERE state NOT IN ('completed','cancelled') AND created_at <= $1`
+		query := `
+			EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+			SELECT run_id, item_id, generation, state, created_at
+			FROM processing.runs
+			WHERE state NOT IN ('completed', 'cancelled') AND created_at <= $1
+		`
 		args := []any{at, 51}
 		if after != nil {
-			query += ` AND (created_at,run_id) > ($3,$4)`
+			query += ` AND (created_at, run_id) > ($3, $4)`
 			args = append(args, after.CreatedAt, after.RunID)
 		}
-		query += ` ORDER BY created_at,run_id LIMIT $2`
+		query += ` ORDER BY created_at, run_id LIMIT $2`
 		var raw []byte
 		if err := pool.QueryRow(t.Context(), query, args...).Scan(&raw); err != nil {
 			t.Fatal(err)

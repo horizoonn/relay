@@ -56,7 +56,7 @@ func Parse(ctx context.Context, finalURL string, source []byte) (domain.Result, 
 
 func inputURL(finalURL string, source []byte) (*url.URL, error) {
 	base, err := url.Parse(finalURL)
-	if err != nil || len(finalURL) > 4096 || !utf8.ValidString(finalURL) || strings.ContainsFunc(finalURL, unicode.IsControl) ||
+	if err != nil || len(finalURL) > domain.MaxFinalURLBytes || !utf8.ValidString(finalURL) || strings.ContainsFunc(finalURL, unicode.IsControl) ||
 		(base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" || base.User != nil || base.Opaque != "" ||
 		len(source) > maxInputBytes || !utf8.Valid(source) {
 		return nil, ErrInvalidInput

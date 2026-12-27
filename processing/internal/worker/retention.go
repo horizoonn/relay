@@ -38,6 +38,7 @@ func NewCleaner(store RetentionStore, metrics *observability.Metrics, log *zap.L
 }
 
 func (w *Cleaner) Run(ctx context.Context) {
+	var fullBatches int
 	for ctx.Err() == nil {
 		now := time.Now().UTC()
 		stats, err := w.store.PruneExpired(ctx, now.Add(-RetentionPeriod), RetentionBatchSize)
@@ -64,10 +65,17 @@ func (w *Cleaner) Run(ctx context.Context) {
 				zap.Int64("cancellations", stats.Cancellations),
 			)
 		}
+		delay := retentionInterval
+		if err == nil && max(stats.Inbox, stats.Runs, stats.Cancellations) == RetentionBatchSize && fullBatches < 4 {
+			fullBatches++
+			delay = time.Second
+		} else {
+			fullBatches = 0
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(retentionInterval):
+		case <-time.After(delay):
 		}
 	}
 }

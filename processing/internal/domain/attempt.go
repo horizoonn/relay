@@ -7,6 +7,8 @@ import (
 	"uuid"
 )
 
+const MaxResultRejections = 5
+
 type Phase string
 
 const (
@@ -19,6 +21,7 @@ var (
 	ErrStaleExecution           = errors.New("stale queue execution")
 	ErrStaleAttempt             = errors.New("stale processing attempt")
 	ErrResultConflict           = errors.New("processing result identity conflict")
+	ErrResultQuarantined        = errors.New("stored processing result is quarantined")
 	ErrCorruptResult            = errors.New("invalid stored processing result")
 	ErrJobRunnable              = errors.New("native job can still run")
 	ErrInvalidNativeJobIdentity = errors.New("native job identity mismatch")

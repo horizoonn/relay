@@ -53,19 +53,19 @@ func recoverExhausted(
 	resultID uuid.UUID,
 	now time.Time,
 ) error {
-	changed, err := tx.SaveExhaustedFetchResult(ctx, runID, expectedJobID, resultID, now)
-	if err != nil || !changed {
+	locked, err := tx.LockRun(ctx, runID)
+	if err != nil {
 		return err
 	}
-	stored, err := tx.GetResult(ctx, runID)
-	if err != nil {
+	bind, err := tx.PrepareExhaustedFetch(ctx, locked, expectedJobID, resultID, now)
+	if err != nil || bind == nil {
 		return err
 	}
 	jobID, err := tx.InsertDelivery(ctx, runID)
 	if err != nil {
 		return err
 	}
-	return tx.BindRecoveredDeliveryJob(ctx, runID, resultID, stored.Hash, jobID)
+	return bind(jobID, now)
 }
 
 func TestExhaustedFetchRecoveryAndDelivery(t *testing.T) {
@@ -125,7 +125,8 @@ func TestExhaustedFetchRecoveryAndDelivery(t *testing.T) {
 			}
 			nativeCtx := rivertest.WorkContext(t.Context(), client)
 			if err := repo.WithinTransaction(nativeCtx, func(ctx context.Context, tx *postgres.Tx) error {
-				if _, completeErr := tx.CompleteRun(ctx, next, stored.ID, stored.Hash, run.CreatedAt().Add(-time.Second)); completeErr != nil {
+				receipt := domain.Receipt{ID: stored.ID, Hash: stored.Hash, Outcome: stored.Result.Outcome}
+				if completeErr := tx.CompleteAcknowledged(ctx, next, receipt, run.CreatedAt().Add(-time.Second)); completeErr != nil {
 					return completeErr
 				}
 				return tx.CompleteJob(ctx, run.ID(), domain.PhaseDeliver, next.Execution)
@@ -162,15 +163,16 @@ func TestRecoveryHandoffRollbackAtEveryBoundary(t *testing.T) {
 		t.Run(stop, func(t *testing.T) {
 			err := repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
 				resultID := uuid.New()
-				if _, saveErr := tx.SaveExhaustedFetchResult(ctx, run.ID(), old.Execution.JobID, resultID, time.Now().UTC()); saveErr != nil {
+				locked, lockErr := tx.LockRun(ctx, run.ID())
+				if lockErr != nil {
+					return lockErr
+				}
+				bind, saveErr := tx.PrepareExhaustedFetch(ctx, locked, old.Execution.JobID, resultID, time.Now().UTC())
+				if saveErr != nil {
 					return saveErr
 				}
 				if stop == "result" {
 					return injected
-				}
-				stored, readErr := tx.GetResult(ctx, run.ID())
-				if readErr != nil {
-					return readErr
 				}
 				jobID, insertErr := tx.InsertDelivery(ctx, run.ID())
 				if insertErr != nil {
@@ -179,7 +181,7 @@ func TestRecoveryHandoffRollbackAtEveryBoundary(t *testing.T) {
 				if stop == "insert" {
 					return injected
 				}
-				if bindErr := tx.BindRecoveredDeliveryJob(ctx, run.ID(), resultID, stored.Hash, jobID); bindErr != nil {
+				if bindErr := bind(jobID, time.Now().UTC()); bindErr != nil {
 					return bindErr
 				}
 				return injected
@@ -372,15 +374,18 @@ func TestRecoverySerializesWithDeletion(t *testing.T) {
 func TestRecoveryDeliveryBindingRejectsInvalidCandidateAndReceipt(t *testing.T) {
 	for _, reason := range []string{"foreign", "extract", "hash", "cancelled", "deleted"} {
 		t.Run(reason, func(t *testing.T) {
-			_, repo, run, old := exhaustedFixture(t, "missing")
-			err := repo.WithinTransaction(t.Context(), func(ctx context.Context, tx *postgres.Tx) error {
+			pool, repo, run, old := exhaustedFixture(t, "missing")
+			err := pgx.BeginFunc(t.Context(), pool, func(raw pgx.Tx) error {
+				ctx := t.Context()
+				tx := repo.WithTx(raw)
 				resultID := uuid.New()
-				if _, saveErr := tx.SaveExhaustedFetchResult(ctx, run.ID(), old.Execution.JobID, resultID, time.Now().UTC()); saveErr != nil {
-					return saveErr
+				locked, lockErr := tx.LockRun(ctx, run.ID())
+				if lockErr != nil {
+					return lockErr
 				}
-				stored, readErr := tx.GetResult(ctx, run.ID())
-				if readErr != nil {
-					return readErr
+				bind, saveErr := tx.PrepareExhaustedFetch(ctx, locked, old.Execution.JobID, resultID, time.Now().UTC())
+				if saveErr != nil {
+					return saveErr
 				}
 				var jobID int64
 				var insertErr error
@@ -396,7 +401,9 @@ func TestRecoveryDeliveryBindingRejectsInvalidCandidateAndReceipt(t *testing.T) 
 					return insertErr
 				}
 				if reason == "hash" {
-					stored.Hash[0] ^= 1
+					if _, err := raw.Exec(ctx, `UPDATE processing.results SET payload_hash=set_byte(payload_hash,0,get_byte(payload_hash,0) # 1) WHERE run_id=$1`, run.ID()); err != nil {
+						return err
+					}
 				}
 				if reason == "cancelled" {
 					if cancelErr := tx.CancelJob(ctx, run.ID(), domain.PhaseDeliver, jobID); cancelErr != nil {
@@ -408,7 +415,7 @@ func TestRecoveryDeliveryBindingRejectsInvalidCandidateAndReceipt(t *testing.T) 
 						return markerErr
 					}
 				}
-				return tx.BindRecoveredDeliveryJob(ctx, run.ID(), resultID, stored.Hash, jobID)
+				return bind(jobID, time.Now().UTC())
 			})
 			want := domain.ErrStaleExecution
 			if reason == "hash" {

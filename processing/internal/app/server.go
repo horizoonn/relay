@@ -30,16 +30,19 @@ func (a *App) serve(ctx context.Context, cancel context.CancelFunc) error {
 	a.runWorkers(ctx, &workers)
 
 	var runErr error
+	var served bool
 	select {
 	case <-ctx.Done():
 	case err := <-serveErr:
+		served = true
 		if !errors.Is(err, http.ErrServerClosed) {
 			runErr = fmt.Errorf("serve Processing HTTP: %w", err)
 		}
 	}
 	a.accepting.Store(false)
 	cancel()
-	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), a.shutdownTimeout)
+	drainTimeout := a.shutdownTimeout / 2
+	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer stop()
 	started := time.Now()
 	httpErr := a.server.Shutdown(stopCtx)
@@ -48,9 +51,16 @@ func (a *App) serve(ctx context.Context, cancel context.CancelFunc) error {
 		_ = a.server.Close()
 		runErr = errors.Join(runErr, fmt.Errorf("shutdown Processing HTTP: %w", httpErr))
 	}
+	if !served {
+		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			runErr = errors.Join(runErr, fmt.Errorf("serve Processing HTTP: %w", err))
+		}
+	}
 	if a.processing != nil {
+		riverCtx, riverStop := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+		defer riverStop()
 		started = time.Now()
-		err := a.processing.StopAndCancel(context.WithoutCancel(ctx))
+		err := a.processing.StopAndCancel(riverCtx)
 		a.logShutdownPhase("river", started, err)
 		runErr = errors.Join(runErr, err)
 	}
@@ -62,7 +72,9 @@ func (a *App) serve(ctx context.Context, cancel context.CancelFunc) error {
 
 func (a *App) logShutdownPhase(phase string, started time.Time, err error) {
 	outcome := "success"
-	if err != nil {
+	if errors.Is(err, context.DeadlineExceeded) {
+		outcome = "deadline"
+	} else if err != nil {
 		outcome = "error"
 	}
 	a.log.Info(

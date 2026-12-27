@@ -14,6 +14,8 @@ const (
 	MaxDescriptionBytes = 8 << 10
 	MaxTitleRunes       = 512
 	MaxNameRunes        = 256
+	MaxSourceURLBytes   = 8192
+	MaxFinalURLBytes    = 3 * MaxSourceURLBytes
 	MaxMetadataURLBytes = 4096
 )
 

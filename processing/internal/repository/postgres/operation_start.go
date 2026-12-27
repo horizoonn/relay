@@ -20,7 +20,12 @@ func (t *Tx) StartOperation(ctx context.Context, attempt domain.Attempt) (bool, 
 	}
 	_, err = t.tx.Exec(
 		ctx,
-		`UPDATE processing.runs SET operation_started=true,fetch_attempts=$2,delivery_attempts=$3,updated_at=GREATEST(updated_at,now()) WHERE run_id=$1`,
+		`
+			UPDATE processing.runs
+			SET operation_started = true, fetch_attempts = $2, delivery_attempts = $3,
+				updated_at = GREATEST(updated_at, now())
+			WHERE run_id = $1
+		`,
 		run.ID(),
 		run.FetchAttempts(),
 		run.DeliveryAttempts(),

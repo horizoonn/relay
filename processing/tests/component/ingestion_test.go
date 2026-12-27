@@ -12,12 +12,12 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 	"github.com/twmb/franz-go/pkg/kversion"
 	"go.uber.org/zap"
 
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	"github.com/horizoonn/relay/processing/internal/repository/postgres"
@@ -28,21 +28,13 @@ import (
 )
 
 func TestKafkaDurableIngestion(t *testing.T) {
-	dsn := os.Getenv("RELAY_PROCESSING_TEST_DATABASE_URL")
 	brokers := os.Getenv("RELAY_PROCESSING_TEST_KAFKA_BROKERS")
-	if dsn == "" || brokers == "" {
-		t.Fatal("isolated migrated Processing DB and Kafka brokers are required")
+	if brokers == "" {
+		t.Fatal("RELAY_PROCESSING_TEST_KAFKA_BROKERS is required")
 	}
+	pool := testutil.OpenPool(t, "RELAY_PROCESSING_TEST_DATABASE_URL")
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal("invalid test PostgreSQL configuration")
-	}
-	defer pool.Close()
-	if pingErr := pool.Ping(ctx); pingErr != nil {
-		t.Fatal("test PostgreSQL unavailable")
-	}
 	queue, err := riverqueue.New(pool)
 	if err != nil {
 		t.Fatal(err)

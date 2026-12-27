@@ -84,6 +84,7 @@ func candidate(t *testing.T, now time.Time) (domain.RunScanCandidate, domain.Run
 }
 
 func TestWholeBatchIsValidatedBeforeAnyMutation(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	first, run := candidate(t, now.Add(-3*time.Minute))
 	second, _ := candidate(t, now.Add(-3*time.Minute))
@@ -103,6 +104,7 @@ func TestWholeBatchIsValidatedBeforeAnyMutation(t *testing.T) {
 }
 
 func TestPassKeepsBoundaryAcrossPagesAndCancelsEachTarget(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	first, one := candidate(t, now.Add(-3*time.Minute))
 	second, two := candidate(t, now.Add(-3*time.Minute))
@@ -135,6 +137,7 @@ func TestPassKeepsBoundaryAcrossPagesAndCancelsEachTarget(t *testing.T) {
 }
 
 func TestLocalRunErrorDoesNotStarveLaterTargets(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	first, one := candidate(t, now.Add(-4*time.Minute))
 	second, two := candidate(t, now.Add(-3*time.Minute))
@@ -162,6 +165,7 @@ func TestLocalRunErrorDoesNotStarveLaterTargets(t *testing.T) {
 }
 
 func TestPassStopsOnUnknownTransactionFailure(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	first, _ := candidate(t, now.Add(-3*time.Minute))
 	second, _ := candidate(t, now.Add(-3*time.Minute))

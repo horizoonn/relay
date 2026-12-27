@@ -12,6 +12,7 @@ func ldPage(script string) string {
 }
 
 func TestJSONLDSelectsCurrentArticleOnly(t *testing.T) {
+	t.Parallel()
 	result := parseSource(t, ldPage(`{"@context":"https://do-not-fetch.example/context","@graph":[
  {"@type":"Person","name":"Unrelated person"},
  {"@type":"Article","url":"https://example.com/other","author":{"name":"Wrong author"}},
@@ -23,6 +24,7 @@ func TestJSONLDSelectsCurrentArticleOnly(t *testing.T) {
 }
 
 func TestJSONLDAmbiguousArticlesAreNotMerged(t *testing.T) {
+	t.Parallel()
 	for _, script := range []string{
 		`[{"@type":"Article","author":{"name":"Alice"}},{"@type":"Article","author":{"name":"Bob"}}]`,
 		`{"@type":"Article","url":"https://example.com/other","author":{"name":"Other author"}}`,
@@ -37,6 +39,7 @@ func TestJSONLDAmbiguousArticlesAreNotMerged(t *testing.T) {
 }
 
 func TestJSONLDBudgetsPreserveHTMLMetadata(t *testing.T) {
+	t.Parallel()
 	valid := `{"@type":"Article","author":{"name":"JSON Author"}}`
 	nested := strings.Repeat(`{"nested":`, maxJSONLDDepth+1) + `null` + strings.Repeat("}", maxJSONLDDepth+1)
 	manyNodes, err := json.Marshal(make([]int, maxJSONLDNodes))
@@ -72,6 +75,7 @@ func TestJSONLDBudgetsPreserveHTMLMetadata(t *testing.T) {
 }
 
 func TestMalformedJSONLDSkippedIndependently(t *testing.T) {
+	t.Parallel()
 	result := parseSource(
 		t,
 		`<title>Page</title><script type="application/ld+json">{broken</script><script type="application/ld+json">{"@type":"Article","author":{"name":"Valid Author"}}</script>`,
@@ -82,6 +86,7 @@ func TestMalformedJSONLDSkippedIndependently(t *testing.T) {
 }
 
 func TestJSONLDBoundary(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{maxJSONLDScripts, maxJSONLDScripts + 1} {
 		source := `<title>Page</title>` + strings.Repeat(`<script type="application/ld+json">{}</script>`, count-1) + `<script type="application/ld+json">{"@type":"Article","author":{"name":"Author"}}</script>`
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
@@ -97,6 +102,7 @@ func TestJSONLDBoundary(t *testing.T) {
 }
 
 func TestJSONLDExplicitURLCannotBeOverriddenByFragmentID(t *testing.T) {
+	t.Parallel()
 	result := parseSource(
 		t,
 		ldPage(`{"@type":"Article","@id":"#article","url":"https://example.com/other","author":{"name":"Wrong author"}}`),
@@ -107,6 +113,7 @@ func TestJSONLDExplicitURLCannotBeOverriddenByFragmentID(t *testing.T) {
 }
 
 func TestEmptyJSONLDAuthorListFallsBackToHTML(t *testing.T) {
+	t.Parallel()
 	result := parseSource(
 		t,
 		`<title>Page</title><meta name="author" content="HTML Author"><script type="application/ld+json">{"@type":"Article","author":[{}, {"name":" "}]}</script>`,
@@ -117,6 +124,7 @@ func TestEmptyJSONLDAuthorListFallsBackToHTML(t *testing.T) {
 }
 
 func TestJSONLDExactDepthAndNodeLimits(t *testing.T) {
+	t.Parallel()
 	for _, depth := range []int{maxJSONLDDepth, maxJSONLDDepth + 1} {
 		source := strings.Repeat("[", depth) + "0" + strings.Repeat("]", depth)
 		valid, exceeded, _ := boundedJSON(source, maxJSONLDNodes)
