@@ -21,7 +21,7 @@ func (r *Repository) PendingSnapshot(
 				SELECT d.id
 				FROM delivery.deliveries AS d
 				WHERE d.id = c.last_delivery_id AND d.owner_id = c.owner_id
-				  AND d.target_client_id = c.id AND d.state = 'pending'
+					AND d.target_client_id = c.id AND d.state = 'pending'
 			),
 			(
 				SELECT d.id

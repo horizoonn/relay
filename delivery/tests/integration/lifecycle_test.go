@@ -47,7 +47,7 @@ func TestDeletionBeforeAndAfterSend(t *testing.T) {
 		}
 		outcome := make(chan error, 1)
 		go func() {
-			_, sendErr := svc.Send(ctx, owner, client.ID, item, "late")
+			_, _, sendErr := svc.Send(ctx, owner, client.ID, item, "late")
 			outcome <- sendErr
 		}()
 		select {
@@ -81,14 +81,14 @@ func TestDeletionBeforeAndAfterSend(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, err := svc.Send(ctx, owner, client.ID, item, "received")
+		id, _, err := svc.Send(ctx, owner, client.ID, item, "received")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if ackErr := svc.Ack(ctx, owner, client.ID, id); ackErr != nil {
 			t.Fatal(ackErr)
 		}
-		pending, err := svc.Send(ctx, owner, client.ID, item, "pending")
+		pending, _, err := svc.Send(ctx, owner, client.ID, item, "pending")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestDeletionBeforeAndAfterSend(t *testing.T) {
 		if err := svc.Ack(ctx, owner, client.ID, pending); !errors.Is(err, domain.ErrTransition) {
 			t.Fatalf("late ACK: %v", err)
 		}
-		if replay, err := svc.Send(ctx, owner, client.ID, item, "received"); err != nil || replay != id {
+		if replay, created, err := svc.Send(ctx, owner, client.ID, item, "received"); err != nil || created || replay != id {
 			t.Fatalf("receipt replay after Delete: %v %v", replay, err)
 		}
 	})
@@ -165,8 +165,8 @@ func TestConcurrentLifecycleQuarantineRespectsCapacity(t *testing.T) {
 		err = pool.QueryRow(ctx, `
 			SELECT count(*) FROM pg_catalog.pg_locks
 			WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
-			  AND NOT granted
-			  AND (locktype = 'advisory' OR relation = 'delivery.lifecycle_quarantine'::regclass)
+				AND NOT granted
+				AND (locktype = 'advisory' OR relation = 'delivery.lifecycle_quarantine'::regclass)
 		`).Scan(&waiting)
 		if err != nil {
 			t.Fatal(err)
@@ -215,7 +215,7 @@ func TestReconciliationCancelsOnlyConfirmedAbsence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := svc.Send(ctx, owner, client.ID, item, "missed-event")
+	id, _, err := svc.Send(ctx, owner, client.ID, item, "missed-event")
 	if err != nil {
 		t.Fatal(err)
 	}

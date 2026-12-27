@@ -42,7 +42,7 @@ func TestConcurrentSendAndLifecycle(t *testing.T) {
 	var group sync.WaitGroup
 	for range cap(results) {
 		group.Go(func() {
-			id, err := svc.Send(ctx, owner, client.ID, item, "offline")
+			id, _, err := svc.Send(ctx, owner, client.ID, item, "offline")
 			results <- result{
 				id,
 				err,
@@ -72,7 +72,7 @@ func TestConcurrentSendAndLifecycle(t *testing.T) {
 		count != 1 {
 		t.Fatalf("stored %d deliveries, error %v", count, err)
 	}
-	if _, err := svc.Send(ctx, owner, other.ID, item, "offline"); !errors.Is(err, domain.ErrKeyConflict) {
+	if _, _, err := svc.Send(ctx, owner, other.ID, item, "offline"); !errors.Is(err, domain.ErrKeyConflict) {
 		t.Fatalf("changed parameters: %v", err)
 	}
 	if pending, oldest, err := repo.PendingMetrics(ctx); err != nil || pending != pendingBefore+1 || oldest.IsZero() {
@@ -103,7 +103,7 @@ func TestConcurrentSendAndLifecycle(t *testing.T) {
 	if err := svc.Revoke(ctx, owner, client.ID); err != nil {
 		t.Fatal(err)
 	}
-	if replay, err := svc.Send(ctx, owner, client.ID, item, "offline"); err != nil || replay != first {
+	if replay, created, err := svc.Send(ctx, owner, client.ID, item, "offline"); err != nil || created || replay != first {
 		t.Fatalf("receipt after revoke: %v %v", replay, err)
 	}
 }
@@ -123,7 +123,7 @@ func TestRevokeWhileSendAwaitsContent(t *testing.T) {
 	}
 	outcome := make(chan error, 1)
 	go func() {
-		_, err := svc.Send(ctx, owner, client.ID, item, "racing")
+		_, _, err := svc.Send(ctx, owner, client.ID, item, "racing")
 		outcome <- err
 	}()
 	select {

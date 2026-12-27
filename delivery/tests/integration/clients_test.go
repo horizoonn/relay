@@ -64,11 +64,11 @@ func TestInboxContinuesAfterEmptyPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, err := liveService.Send(ctx, owner, client.ID, live, "visible")
+	older, _, err := liveService.Send(ctx, owner, client.ID, live, "visible")
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer, err := missingService.Send(ctx, owner, client.ID, missing, "invisible")
+	newer, _, err := missingService.Send(ctx, owner, client.ID, missing, "invisible")
 	if err != nil {
 		t.Fatal(err)
 	}

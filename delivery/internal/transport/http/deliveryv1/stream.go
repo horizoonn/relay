@@ -11,6 +11,7 @@ import (
 	"github.com/horizoonn/relay/platform/pkg/logger"
 	"github.com/horizoonn/relay/shared/pkg/openapi/delivery/v1"
 
+	"github.com/horizoonn/relay/delivery/internal/domain"
 	"github.com/horizoonn/relay/delivery/internal/usecase/delivery"
 )
 
@@ -88,7 +89,7 @@ func (s *server) StreamEvents(
 
 func (s *server) watchPending(
 	ctx context.Context, w http.ResponseWriter, controller *http.ResponseController,
-	target streamTarget, wake <-chan uuid.UUID, pending delivery.PendingSnapshot,
+	target streamTarget, wake *streamSubscription, pending delivery.PendingSnapshot,
 ) {
 	var lastSent uuid.UUID
 	send := func(id uuid.UUID, refresh bool) bool {
@@ -101,6 +102,14 @@ func (s *server) watchPending(
 	if !send(pending.DeliveryID, false) {
 		return
 	}
+	applySnapshot := func(latest delivery.PendingSnapshot) bool {
+		if latest == pending {
+			return true
+		}
+		refresh := latest.LastInsertion != pending.LastInsertion && latest.LastInsertion != lastSent
+		pending = latest
+		return send(latest.DeliveryID, refresh)
+	}
 	poll := time.NewTicker(pendingCheckInterval)
 	defer poll.Stop()
 	heartbeat := time.NewTicker(streamHeartbeat)
@@ -111,24 +120,21 @@ func (s *server) watchPending(
 			return
 		case <-s.shutdown:
 			return
-		case id := <-wake:
+		case id := <-wake.hints:
 			if !send(id, false) {
 				return
 			}
-		case <-poll.C:
-			latest, err := s.pendingSnapshot(ctx, target)
-			if err != nil {
-				if ctx.Err() == nil {
-					s.log.Warn("delivery stream pending poll failed", logger.ErrorFields(err)...)
-				}
+		case update := <-wake.snapshots:
+			if !applySnapshot(update) {
 				return
 			}
-			if latest != pending {
-				refresh := latest.LastInsertion != pending.LastInsertion && latest.LastInsertion != lastSent
-				pending = latest
-				if !send(latest.DeliveryID, refresh) {
-					return
-				}
+		case <-poll.C:
+			if !s.streams.isPoller(target, wake) {
+				continue
+			}
+			latest, err := s.pollPending(ctx, target, pending, wake)
+			if err != nil || !applySnapshot(latest) {
+				return
 			}
 		case <-heartbeat.C:
 			if !writeFrame(ctx, w, controller, ": keepalive\n\n") {
@@ -136,6 +142,26 @@ func (s *server) watchPending(
 			}
 		}
 	}
+}
+
+func (s *server) pollPending(
+	ctx context.Context, target streamTarget, pending delivery.PendingSnapshot,
+	wake *streamSubscription,
+) (delivery.PendingSnapshot, error) {
+	latest, err := s.pendingSnapshot(ctx, target)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("delivery stream pending poll failed", logger.ErrorFields(err)...)
+			if errors.Is(err, domain.ErrNotFound) {
+				s.streams.revoke(target)
+			}
+		}
+		return pending, err
+	}
+	if latest != pending {
+		s.streams.broadcast(target, latest, wake)
+	}
+	return latest, nil
 }
 
 func (s *server) pendingSnapshot(

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"uuid"
+
+	"github.com/horizoonn/relay/delivery/internal/domain"
 )
 
 const (
@@ -20,17 +22,23 @@ type streamTarget struct {
 	client uuid.UUID
 }
 
+type streamSubscription struct {
+	hints     chan uuid.UUID
+	snapshots chan domain.PendingSnapshot
+}
+
 type streamHub struct {
 	mu      sync.Mutex
 	total   int
 	owners  map[uuid.UUID]int
-	targets map[streamTarget]map[chan uuid.UUID]context.CancelFunc
+	targets map[streamTarget]map[*streamSubscription]context.CancelFunc
+	pollers map[streamTarget]*streamSubscription
 }
 
 func (h *streamHub) subscribe(
 	target streamTarget,
 	cancel context.CancelFunc,
-) (<-chan uuid.UUID, func(), error) {
+) (*streamSubscription, func(), error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.total >= maxStreams ||
@@ -42,13 +50,17 @@ func (h *streamHub) subscribe(
 		h.owners = make(map[uuid.UUID]int)
 	}
 	if h.targets == nil {
-		h.targets = make(map[streamTarget]map[chan uuid.UUID]context.CancelFunc)
+		h.targets = make(map[streamTarget]map[*streamSubscription]context.CancelFunc)
+		h.pollers = make(map[streamTarget]*streamSubscription)
 	}
 	if h.targets[target] == nil {
-		h.targets[target] = make(map[chan uuid.UUID]context.CancelFunc)
+		h.targets[target] = make(map[*streamSubscription]context.CancelFunc)
 	}
-	wake := make(chan uuid.UUID, 1)
+	wake := &streamSubscription{hints: make(chan uuid.UUID, 1), snapshots: make(chan domain.PendingSnapshot, 1)}
 	h.targets[target][wake] = cancel
+	if h.pollers[target] == nil {
+		h.pollers[target] = wake
+	}
 	h.owners[target.owner]++
 	h.total++
 	return wake, func() {
@@ -66,20 +78,46 @@ func (h *streamHub) subscribe(
 		}
 		if len(h.targets[target]) == 0 {
 			delete(h.targets, target)
+			delete(h.pollers, target)
+		} else if h.pollers[target] == wake {
+			for next := range h.targets[target] {
+				h.pollers[target] = next
+				break
+			}
 		}
 	}, nil
+}
+
+func (h *streamHub) isPoller(target streamTarget, wake *streamSubscription) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.pollers[target] == wake
 }
 
 func (h *streamHub) notify(target streamTarget, id uuid.UUID) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for wake := range h.targets[target] {
-		select {
-		case <-wake:
-		default:
-		}
-		wake <- id
+		offerLatest(wake.hints, id)
 	}
+}
+
+func (h *streamHub) broadcast(target streamTarget, snapshot domain.PendingSnapshot, except *streamSubscription) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for wake := range h.targets[target] {
+		if wake != except {
+			offerLatest(wake.snapshots, snapshot)
+		}
+	}
+}
+
+func offerLatest[T any](ch chan T, value T) {
+	select {
+	case <-ch:
+	default:
+	}
+	ch <- value
 }
 
 func (h *streamHub) revoke(target streamTarget) {

@@ -5,9 +5,13 @@ import (
 	"errors"
 	"testing"
 	"uuid"
+
+	"github.com/horizoonn/relay/delivery/internal/domain"
+	"github.com/horizoonn/relay/delivery/internal/usecase/delivery"
 )
 
 func TestStreamHubCoalescesForTargetAndReleasesQuota(t *testing.T) {
+	t.Parallel()
 	var hub streamHub
 	target := streamTarget{
 		owner:  uuid.New(),
@@ -43,7 +47,7 @@ func TestStreamHubCoalescesForTargetAndReleasesQuota(t *testing.T) {
 	hub.notify(target, uuid.New())
 	hub.notify(target, latest)
 	select {
-	case id := <-updates:
+	case id := <-updates.hints:
 		if id != latest {
 			t.Fatalf("wake = %v, want %v", id, latest)
 		}
@@ -51,7 +55,7 @@ func TestStreamHubCoalescesForTargetAndReleasesQuota(t *testing.T) {
 		t.Fatal("missing wake")
 	}
 	select {
-	case <-otherUpdates:
+	case <-otherUpdates.hints:
 		t.Fatal("wake reached a different owner")
 	default:
 	}
@@ -68,6 +72,7 @@ func TestStreamHubCoalescesForTargetAndReleasesQuota(t *testing.T) {
 }
 
 func TestStreamHubEnforcesPerOwnerQuota(t *testing.T) {
+	t.Parallel()
 	var hub streamHub
 	owner := uuid.New()
 	otherOwner := uuid.New()
@@ -119,4 +124,62 @@ func TestStreamHubEnforcesPerOwnerQuota(t *testing.T) {
 		t.Fatalf("owner quota not freed after release: %v", err)
 	}
 	extraRelease()
+}
+
+type snapshotRepository struct {
+	delivery.Repository
+	latest domain.PendingSnapshot
+}
+
+func (r *snapshotRepository) PendingSnapshot(context.Context, uuid.UUID, uuid.UUID) (domain.PendingSnapshot, error) {
+	return r.latest, nil
+}
+
+func TestPollBroadcastIndependentOfPollerLastSent(t *testing.T) {
+	t.Parallel()
+	repo := &snapshotRepository{}
+	s := server{service: delivery.NewService(repo, nil, nil)}
+	target := streamTarget{owner: uuid.New(), client: uuid.New()}
+	poller, release, err := s.streams.subscribe(target, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	other, unsubscribe, err := s.streams.subscribe(target, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsubscribe()
+	id := uuid.New()
+	repo.latest = domain.PendingSnapshot{DeliveryID: id, LastInsertion: id}
+	hint := uuid.New()
+	s.streams.notify(target, hint)
+	previous := domain.PendingSnapshot{}
+	for _, latest := range []domain.PendingSnapshot{repo.latest, {LastInsertion: id}} {
+		repo.latest = latest
+		if _, err := s.pollPending(t.Context(), target, previous, poller); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-other.snapshots:
+			if got != latest {
+				t.Fatalf("snapshot = %v, want %v", got, latest)
+			}
+		default:
+			t.Fatal("missing snapshot on second tab")
+		}
+		previous = latest
+	}
+	select {
+	case got := <-other.hints:
+		if got != hint {
+			t.Fatalf("hint = %v, want %v", got, hint)
+		}
+	default:
+		t.Fatal("snapshot overwrote unread Send hint")
+	}
+	release()
+	if !s.streams.isPoller(target, other) {
+		t.Fatal("poller not transferred")
+	}
 }

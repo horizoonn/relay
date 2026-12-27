@@ -18,10 +18,12 @@ func (s *server) SendDelivery(
 		owner:  owner(ctx),
 		client: uuid.UUID(req.TargetClientID),
 	}
-	id, err := s.service.Send(ctx, target.owner, target.client, uuid.UUID(req.ItemID), params.IdempotencyKey)
+	id, created, err := s.service.Send(ctx, target.owner, target.client, uuid.UUID(req.ItemID), params.IdempotencyKey)
 	if err != nil {
 		return nil, err
 	}
-	s.streams.notify(target, id)
+	if created {
+		s.streams.notify(target, id)
+	}
 	return &deliveryapi.Receipt{DeliveryID: wireuuid.UUID(id)}, nil
 }
