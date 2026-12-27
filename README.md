@@ -45,9 +45,11 @@ task workflow:up
 task proxy:up
 ```
 
-Для этой схемы нужна чистая база Content или база, где уже есть `content.items.event_version`. Goose выполняет `00001_create_items.sql` только при её первом применении.
+Content принимает запросы Processing и Delivery на одном gRPC-порту `9090`. Для каждого сервиса нужен отдельный токен. В локальном окружении они задаются через `RELAY_PROCESSING_TOKEN` и `RELAY_DELIVERY_TOKEN`.
 
-Инструкции по компонентам: [deploy/proxy/README.md](deploy/proxy/README.md), [deploy/identity/README.md](deploy/identity/README.md), [deploy/processing/README.md](deploy/processing/README.md).
+После пяти отклонений результата со стороны Content сервис Processing приостанавливает его доставку. После устранения причины команда `task processing:resume RESULT_ID=<uuid>` возвращает результат в очередь при следующей сверке.
+
+Очистка истории Delivery по умолчанию отключена. В `deploy/env/delivery.env` можно задать `DELIVERY_HISTORY_RETENTION=720h` для хранения истории в течение 30 дней. Минимальный ненулевой срок равен семи дням.
 
 ## Проверки
 

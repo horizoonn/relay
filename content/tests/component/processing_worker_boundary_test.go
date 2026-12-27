@@ -25,10 +25,12 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 	events "github.com/horizoonn/relay/shared/pkg/events/content/v1"
 
 	"github.com/horizoonn/relay/content/internal/client/kafka"
 	contentpg "github.com/horizoonn/relay/content/internal/repository/postgres"
+	grpcserver "github.com/horizoonn/relay/content/internal/transport/grpc"
 	processinggrpc "github.com/horizoonn/relay/content/internal/transport/grpc/processingv1"
 	"github.com/horizoonn/relay/content/internal/usecase/outbox"
 	"github.com/horizoonn/relay/content/internal/usecase/processing"
@@ -38,16 +40,12 @@ func TestCaptureProcessingWorkerBoundary(t *testing.T) {
 	binary := buildProcessingWorker(t)
 	f := newFixture(t)
 	dsn, brokers := os.Getenv("RELAY_PROCESSING_TEST_DATABASE_URL"), os.Getenv("RELAY_PROCESSING_TEST_KAFKA_BROKERS")
-	if dsn == "" || brokers == "" {
-		t.Fatal("workflow requires isolated Processing PostgreSQL and fresh Kafka topics")
+	if brokers == "" {
+		t.Fatal("RELAY_PROCESSING_TEST_KAFKA_BROKERS is required")
 	}
-	pool, err := pgxpool.New(f.ctx, dsn)
-	if err != nil {
-		t.Fatal("invalid Processing test database")
-	}
-	t.Cleanup(pool.Close)
+	pool := testutil.OpenPool(t, "RELAY_PROCESSING_TEST_DATABASE_URL")
 	var count int
-	if err = pool.QueryRow(f.ctx, `SELECT count(*) FROM processing.runs`).Scan(&count); err != nil || count != 0 {
+	if err := pool.QueryRow(f.ctx, `SELECT count(*) FROM processing.runs`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("workflow requires a fresh Processing database", err)
 	}
 	tx := postgres.NewTxManager(f.pool)
@@ -69,7 +67,7 @@ func TestCaptureProcessingWorkerBoundary(t *testing.T) {
 	var captured struct {
 		ItemID uuid.UUID `json:"item_id"`
 	}
-	if err = json.Unmarshal(body, &captured); err != nil {
+	if err := json.Unmarshal(body, &captured); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanProcessingWorker(t, pool, captured.ItemID) })
@@ -133,10 +131,14 @@ func TestCaptureProcessingWorkerBoundary(t *testing.T) {
 	waitWorkerBoundary(t, f.ctx, func() bool {
 		var state, outcome string
 		var fetches, deliveries, payloads, jobs int
-		err = pool.QueryRow(f.ctx, `SELECT state,result_outcome,fetch_attempts,delivery_attempts,
-   (SELECT count(*) FROM processing.results WHERE run_id=r.run_id),
-   (SELECT count(*) FROM processing.river_job WHERE id IN (r.extract_job_id,r.delivery_job_id) AND state='completed')
-   FROM processing.runs r WHERE item_id=$1`, captured.ItemID).Scan(&state, &outcome, &fetches, &deliveries, &payloads, &jobs)
+		err = pool.QueryRow(f.ctx, `
+			SELECT state, result_outcome, fetch_attempts, delivery_attempts,
+				(SELECT count(*) FROM processing.results WHERE run_id = r.run_id),
+				(SELECT count(*) FROM processing.river_job
+					WHERE id IN (r.extract_job_id, r.delivery_job_id) AND state = 'completed')
+			FROM processing.runs r
+			WHERE item_id = $1
+		`, captured.ItemID).Scan(&state, &outcome, &fetches, &deliveries, &payloads, &jobs)
 		return err == nil &&
 			state == "completed" &&
 			outcome == "failed" &&
@@ -168,16 +170,17 @@ func serveWorkerContent(
 ) (string, string) {
 	t.Helper()
 	token := uuid.New().String()
-	server, err := processinggrpc.NewServer(
-		processinggrpc.NewHandler(processing.NewInternalService(repo, repo, tx)),
-		processinggrpc.ServerOptions{
-			Token:          token,
-			AllowInsecure:  true,
-			RequestTimeout: 5 * time.Second,
-		},
-		zap.NewNop(),
-	)
+	server, err := grpcserver.NewServer(grpcserver.Options{
+		Services:        []grpcserver.ServicePolicy{processinggrpc.Policy(token)},
+		AllowInsecure:   true,
+		RequestTimeout:  5 * time.Second,
+		MaxRecvMsgBytes: processinggrpc.MaxRecvMsgBytes,
+		MaxSendMsgBytes: processinggrpc.MaxSendMsgBytes,
+	}, zap.NewNop())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = processinggrpc.Register(server, processinggrpc.NewHandler(processing.NewInternalService(repo, repo, tx))); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := (&net.ListenConfig{}).Listen(f.ctx, "tcp", "127.0.0.1:0")

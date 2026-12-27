@@ -11,9 +11,8 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/content/internal/client/kafka"
 	"github.com/horizoonn/relay/content/internal/usecase/outbox"
@@ -24,14 +23,10 @@ func TestCaptureProcessingReadyBoundary(t *testing.T) {
 	binary := buildProcessingWorker(t)
 	f := newFixture(t)
 	dsn, brokers := os.Getenv("RELAY_PROCESSING_TEST_DATABASE_URL"), os.Getenv("RELAY_PROCESSING_TEST_KAFKA_BROKERS")
-	if dsn == "" || brokers == "" {
-		t.Fatal("public workflow requires isolated Processing DB and Kafka")
+	if brokers == "" {
+		t.Fatal("RELAY_PROCESSING_TEST_KAFKA_BROKERS is required")
 	}
-	pool, err := pgxpool.New(f.ctx, dsn)
-	if err != nil {
-		t.Fatal("invalid Processing test database")
-	}
-	t.Cleanup(pool.Close)
+	pool := testutil.OpenPool(t, "RELAY_PROCESSING_TEST_DATABASE_URL")
 	tx := postgres.NewTxManager(f.pool)
 	repo := newTestRepository(tx.Executor)
 	address, token := serveWorkerContent(t, f, repo, tx)
@@ -51,7 +46,7 @@ func TestCaptureProcessingReadyBoundary(t *testing.T) {
 	var captured struct {
 		ItemID uuid.UUID `json:"item_id"`
 	}
-	if err = json.Unmarshal(body, &captured); err != nil {
+	if err := json.Unmarshal(body, &captured); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanProcessingWorker(t, pool, captured.ItemID) })
@@ -114,10 +109,14 @@ func TestCaptureProcessingReadyBoundary(t *testing.T) {
 	waitWorkerBoundary(t, f.ctx, func() bool {
 		var state, outcome string
 		var payloads, jobs, fetches, deliveries int
-		queryErr := pool.QueryRow(f.ctx, `SELECT state,result_outcome,fetch_attempts,delivery_attempts,
-  (SELECT count(*) FROM processing.results WHERE run_id=r.run_id),
-  (SELECT count(*) FROM processing.river_job WHERE id IN(r.extract_job_id,r.delivery_job_id) AND state='completed')
-  FROM processing.runs r WHERE item_id=$1`, captured.ItemID).Scan(&state, &outcome, &fetches, &deliveries, &payloads, &jobs)
+		queryErr := pool.QueryRow(f.ctx, `
+			SELECT state, result_outcome, fetch_attempts, delivery_attempts,
+				(SELECT count(*) FROM processing.results WHERE run_id = r.run_id),
+				(SELECT count(*) FROM processing.river_job
+					WHERE id IN (r.extract_job_id, r.delivery_job_id) AND state = 'completed')
+			FROM processing.runs r
+			WHERE item_id = $1
+		`, captured.ItemID).Scan(&state, &outcome, &fetches, &deliveries, &payloads, &jobs)
 		return queryErr == nil &&
 			state == "completed" &&
 			outcome == "ready" &&

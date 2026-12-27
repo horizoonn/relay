@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"go.uber.org/zap"
@@ -17,6 +18,7 @@ import (
 
 	pb "github.com/horizoonn/relay/shared/pkg/proto/relay/content/delivery/v1"
 
+	grpcserver "github.com/horizoonn/relay/content/internal/transport/grpc"
 	"github.com/horizoonn/relay/content/internal/usecase"
 )
 
@@ -50,17 +52,32 @@ func (r ownerReader) ListExistingDeliveryItems(
 	return nil, nil
 }
 
+func newTestServer(reader usecase.DeliveryReader, token string, allowInsecure bool) (*grpc.Server, error) {
+	server, err := grpcserver.NewServer(grpcserver.Options{
+		Services:        []grpcserver.ServicePolicy{Policy(token)},
+		AllowInsecure:   allowInsecure,
+		RequestTimeout:  time.Second,
+		MaxRecvMsgBytes: MaxRecvMsgBytes,
+		MaxSendMsgBytes: MaxSendMsgBytes,
+	}, zap.NewNop())
+	if err != nil {
+		return nil, err
+	}
+	if err := Register(server, reader); err != nil {
+		return nil, err
+	}
+	return server, nil
+}
+
 func TestDeliveryRPCAuthenticationScopeAndBatch(t *testing.T) {
+	t.Parallel()
 	reader := ownerReader{
 		owner: uuid.New(),
 		item:  uuid.New(),
 	}
 	token := strings.Repeat("a", 32)
 	listener := bufconn.Listen(1 << 16)
-	server, serverErr := NewServer(reader, ServerOptions{
-		Token:         token,
-		AllowInsecure: true,
-	}, zap.NewNop())
+	server, serverErr := newTestServer(reader, token, true)
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}
@@ -140,31 +157,20 @@ func (panicReader) ListExistingDeliveryItems(context.Context, []uuid.UUID) ([]uu
 }
 
 func TestDeliveryRPCValidationPanicRecoveryAndDeadline(t *testing.T) {
+	t.Parallel()
 	token := strings.Repeat("b", 32)
-	if _, err := NewServer(nil, ServerOptions{
-		Token:         token,
-		AllowInsecure: true,
-	}, zap.NewNop()); err == nil {
+	if _, err := newTestServer(nil, token, true); err == nil {
 		t.Fatal("expected error for nil reader")
 	}
-	if _, err := NewServer(panicReader{}, ServerOptions{
-		Token:         "",
-		AllowInsecure: true,
-	}, zap.NewNop()); err == nil {
+	if _, err := newTestServer(panicReader{}, "", true); err == nil {
 		t.Fatal("expected error for empty token")
 	}
-	if _, err := NewServer(panicReader{}, ServerOptions{
-		Token:         token,
-		AllowInsecure: false,
-	}, zap.NewNop()); err == nil {
+	if _, err := newTestServer(panicReader{}, token, false); err == nil {
 		t.Fatal("expected error when TLS is missing and AllowInsecure is false")
 	}
 
 	listener := bufconn.Listen(1 << 16)
-	server, err := NewServer(panicReader{}, ServerOptions{
-		Token:         token,
-		AllowInsecure: true,
-	}, zap.NewNop())
+	server, err := newTestServer(panicReader{}, token, true)
 	if err != nil {
 		t.Fatal(err)
 	}

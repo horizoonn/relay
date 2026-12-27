@@ -31,6 +31,7 @@ import (
 	pb "github.com/horizoonn/relay/shared/pkg/proto/relay/content/processing/v1"
 
 	"github.com/horizoonn/relay/content/internal/domain"
+	grpcserver "github.com/horizoonn/relay/content/internal/transport/grpc"
 	itemusecase "github.com/horizoonn/relay/content/internal/usecase/item"
 	"github.com/horizoonn/relay/content/internal/usecase/processing"
 )
@@ -107,9 +108,34 @@ func wireApply(t *testing.T) *pb.ApplyProcessingResultRequest {
 	}
 }
 
-func startRPCServer(t *testing.T, stub UseCases, options ServerOptions) string {
+type testServerOptions struct {
+	Token          string
+	TLS            *tls.Config
+	AllowInsecure  bool
+	RequestTimeout time.Duration
+}
+
+func newTestServer(handler *Handler, options testServerOptions, log *zap.Logger) (*grpc.Server, error) {
+	server, err := grpcserver.NewServer(grpcserver.Options{
+		Services:        []grpcserver.ServicePolicy{Policy(options.Token)},
+		TLS:             options.TLS,
+		AllowInsecure:   options.AllowInsecure,
+		RequestTimeout:  options.RequestTimeout,
+		MaxRecvMsgBytes: MaxRecvMsgBytes,
+		MaxSendMsgBytes: MaxSendMsgBytes,
+	}, log)
+	if err != nil {
+		return nil, err
+	}
+	if err := Register(server, handler); err != nil {
+		return nil, err
+	}
+	return server, nil
+}
+
+func startRPCServer(t *testing.T, stub UseCases, options testServerOptions) string {
 	t.Helper()
-	server, err := NewServer(NewHandler(stub), options, zap.NewNop())
+	server, err := newTestServer(NewHandler(stub), options, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +164,7 @@ func rpcClient(
 	conn, err := grpc.NewClient(
 		"passthrough:///"+address,
 		grpc.WithTransportCredentials(creds),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(2*MaxMessageBytes)),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(2*MaxSendMsgBytes)),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -154,8 +180,8 @@ func rpcContext(t *testing.T) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+strings.Repeat("t", 32))
 }
 
-func insecureOptions() ServerOptions {
-	return ServerOptions{
+func insecureOptions() testServerOptions {
+	return testServerOptions{
 		Token:          strings.Repeat("t", 32),
 		AllowInsecure:  true,
 		RequestTimeout: time.Second,
@@ -193,7 +219,7 @@ func TestGRPCAuthenticationLimitsAndDeadlines(t *testing.T) {
 		t.Fatal(err, calls.Load())
 	}
 	huge := &pb.BeginProcessingRequest{Attempt: wireAttempt()}
-	huge.Attempt.AttemptToken = strings.Repeat("x", MaxMessageBytes+1)
+	huge.Attempt.AttemptToken = strings.Repeat("x", MaxRecvMsgBytes+1)
 	if _, err := client.BeginProcessing(rpcContext(t), huge); status.Code(err) != codes.ResourceExhausted || calls.Load() != 1 {
 		t.Fatal("request cap not enforced", err)
 	}
@@ -210,7 +236,7 @@ func TestGRPCAuthenticationLimitsAndDeadlines(t *testing.T) {
 	oversized := rpcStub{begin: func(context.Context, domain.ProcessingAttempt) (processing.BeginResult, error) {
 		return processing.BeginResult{
 			Status: processing.BeginStarted,
-			Source: &domain.Source{OriginalURL: strings.Repeat("x", MaxMessageBytes+1)},
+			Source: &domain.Source{OriginalURL: strings.Repeat("x", MaxSendMsgBytes+1)},
 		}, nil
 	}}
 	largeAddress := startRPCServer(t, oversized, insecureOptions())
@@ -328,7 +354,7 @@ func TestGRPCRequiresTLSAndVerifiesHostname(t *testing.T) {
 	}}
 	options := insecureOptions()
 	options.AllowInsecure = false
-	if _, err := NewServer(NewHandler(stub), options, zap.NewNop()); err == nil {
+	if _, err := newTestServer(NewHandler(stub), options, zap.NewNop()); err == nil {
 		t.Fatal("implicit plaintext accepted")
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

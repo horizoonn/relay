@@ -128,7 +128,7 @@ func New(ctx context.Context, cfg config.Config, log *zap.Logger) (*App, error) 
 }
 
 func contentTransport(cfg config.Config) (credentials.TransportCredentials, error) {
-	tlsCfg, enabled, err := tlsconfig.LoadClient(
+	tlsCfg, err := tlsconfig.LoadClient(
 		cfg.ContentCAFile,
 		cfg.ContentServerName,
 		cfg.ContentAllowInsecure,
@@ -136,7 +136,7 @@ func contentTransport(cfg config.Config) (credentials.TransportCredentials, erro
 	if err != nil {
 		return nil, fmt.Errorf("load Delivery Content TLS: %w", err)
 	}
-	if !enabled {
+	if tlsCfg == nil {
 		return insecure.NewCredentials(), nil
 	}
 	return credentials.NewTLS(tlsCfg), nil

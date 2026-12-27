@@ -2,12 +2,13 @@ package configval
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
 )
+
+const maxKafkaBrokers = 10
 
 func ListenAddr(addr string) error {
 	_, port, err := net.SplitHostPort(addr)
@@ -32,20 +33,19 @@ func HostPort(addr string) error {
 	return nil
 }
 
-func HostPorts(raw string) ([]string, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, errors.New("address list must not be empty")
+func KafkaBrokers(brokers []string, required bool) error {
+	if required && len(brokers) == 0 {
+		return errors.New("at least one Kafka broker address is required")
 	}
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		addr := strings.TrimSpace(part)
-		if err := HostPort(addr); err != nil {
-			return nil, fmt.Errorf("invalid endpoint %q: %w", addr, err)
+	if len(brokers) > maxKafkaBrokers {
+		return errors.New("at most ten Kafka broker addresses are allowed")
+	}
+	for _, broker := range brokers {
+		if strings.ContainsAny(broker, " /@\\\t\r\n") || HostPort(broker) != nil {
+			return errors.New("broker addresses must be host:port values")
 		}
-		out = append(out, addr)
 	}
-	return out, nil
+	return nil
 }
 
 func HTTPSOrigin(raw string) error {
@@ -53,6 +53,8 @@ func HTTPSOrigin(raw string) error {
 	if err != nil || origin == nil ||
 		origin.Scheme != "https" ||
 		origin.Hostname() == "" ||
+		strings.HasSuffix(origin.Host, ":") ||
+		strings.Contains(origin.Host, "*") ||
 		origin.User != nil ||
 		origin.Path != "" ||
 		origin.RawQuery != "" ||
@@ -61,6 +63,12 @@ func HTTPSOrigin(raw string) error {
 		origin.Opaque != "" ||
 		origin.String() != raw {
 		return errors.New("must be an HTTPS origin")
+	}
+	if port := origin.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+			return errors.New("must be an HTTPS origin")
+		}
 	}
 	return nil
 }

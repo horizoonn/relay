@@ -47,9 +47,9 @@ func TestBothListenersShutdownWithoutDatabase(t *testing.T) {
 			grpcServer := grpc.NewServer()
 			pb.RegisterContentProcessingServiceServer(grpcServer, service)
 			application := &App{
-				log:               zap.NewNop(),
-				processingServer:  grpcServer,
-				processingAddress: "127.0.0.1:0",
+				log:         zap.NewNop(),
+				grpcServer:  grpcServer,
+				grpcAddress: "127.0.0.1:0",
 				server: &http.Server{
 					Addr:              "127.0.0.1:0",
 					ReadHeaderTimeout: time.Second,
@@ -94,7 +94,7 @@ func TestBothListenersShutdownWithoutDatabase(t *testing.T) {
 				t.Fatal(response.StatusCode)
 			}
 			conn, err := grpc.NewClient(
-				"passthrough:///"+application.ProcessingAddress(),
+				"passthrough:///"+application.GRPCAddress(),
 				grpc.WithTransportCredentials(insecure.NewCredentials()),
 			)
 			if err != nil {

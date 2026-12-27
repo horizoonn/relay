@@ -4,7 +4,6 @@ package component
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,7 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +22,7 @@ import (
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/horizoonn/relay/platform/pkg/ratelimit"
-	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	contentlimit "github.com/horizoonn/relay/content/internal/ratelimit"
 	contentpg "github.com/horizoonn/relay/content/internal/repository/postgres"
@@ -61,22 +59,7 @@ func newFixture(t *testing.T) *fixture {
 
 func newFixtureWithRules(t *testing.T, overrides map[contentlimit.Scope]ratelimit.Rule) *fixture {
 	t.Helper()
-	value := os.Getenv("RELAY_CONTENT_TEST_REDIS_URL")
-	if value == "" {
-		t.Fatal("RELAY_CONTENT_TEST_REDIS_URL must point to isolated Redis")
-	}
-	options, err := redis.ParseURL(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	options.MaxRetries = -1
-	options.DialerRetries = 1
-	options.ContextTimeoutEnabled = true
-	client := redis.NewClient(options)
-	t.Cleanup(func() { _ = client.Close() })
-	if err = client.Ping(t.Context()).Err(); err != nil {
-		t.Fatal(err)
-	}
+	client := testutil.OpenRedis(t, "RELAY_CONTENT_TEST_REDIS_URL")
 	rules := make(map[contentlimit.Scope]ratelimit.Rule)
 	for _, scope := range []contentlimit.Scope{
 		contentlimit.Capture,
@@ -95,20 +78,9 @@ func newFixtureWithRules(t *testing.T, overrides map[contentlimit.Scope]ratelimi
 	if err != nil {
 		t.Fatal(err)
 	}
-	dsn := os.Getenv("RELAY_CONTENT_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("RELAY_CONTENT_TEST_DATABASE_URL must point to an isolated migrated Content database")
-	}
+	pool := testutil.OpenPool(t, "RELAY_CONTENT_TEST_DATABASE_URL")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if pingErr := pool.Ping(ctx); pingErr != nil {
-		t.Fatal(pingErr)
-	}
 	owner := uuid.New()
 	t.Cleanup(func() {
 		cleanupCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
@@ -154,18 +126,7 @@ func newFixtureWithRules(t *testing.T, overrides map[contentlimit.Scope]ratelimi
 		t.Fatal(err)
 	}
 
-	public, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer, err := accessjwt.NewIssuer("component", private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := accessjwt.NewVerifier(map[string]ed25519.PublicKey{"component": public})
-	if err != nil {
-		t.Fatal(err)
-	}
+	issuer, verifier := testutil.NewAccessJWT(t, "component")
 	rawCSRF := make([]byte, 32)
 	if _, err := rand.Read(rawCSRF); err != nil {
 		t.Fatal(err)

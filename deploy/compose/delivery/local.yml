@@ -3,9 +3,9 @@ services:
     environment:
       CONTENT_OUTBOX_ENABLED: "true"
       CONTENT_KAFKA_BROKERS: kafka:${KAFKA_INTERNAL_PORT}
-      CONTENT_DELIVERY_GRPC_ENABLED: "true"
-      CONTENT_DELIVERY_GRPC_TOKEN: ${RELAY_DELIVERY_TOKEN:?Set RELAY_DELIVERY_TOKEN in deploy/env/delivery.env}
-      CONTENT_DELIVERY_GRPC_ALLOW_INSECURE: "true"
+      CONTENT_GRPC_DELIVERY_ENABLED: "true"
+      CONTENT_GRPC_DELIVERY_TOKEN: ${RELAY_DELIVERY_TOKEN:?Set RELAY_DELIVERY_TOKEN in deploy/env/delivery.env}
+      CONTENT_GRPC_ALLOW_INSECURE: "true"
 
   delivery:
     environment:

@@ -61,7 +61,7 @@ func (a *App) initializeWorkers(
 }
 
 func newContentClient(cfg config.WorkersConfig) (*contentgrpc.Client, error) {
-	tlsCfg, _, err := tlsconfig.LoadClient(cfg.ContentCAFile, cfg.ContentServerName, cfg.ContentAllowInsecure)
+	tlsCfg, err := tlsconfig.LoadClient(cfg.ContentCAFile, cfg.ContentServerName, cfg.ContentAllowInsecure)
 	if err != nil {
 		return nil, err
 	}

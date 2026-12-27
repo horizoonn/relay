@@ -11,9 +11,8 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/content/internal/client/kafka"
 	"github.com/horizoonn/relay/content/internal/usecase/outbox"
@@ -24,14 +23,10 @@ func TestCaptureProcessingRepublishRecoveryBoundary(t *testing.T) {
 	binary := buildProcessingWorker(t)
 	f := newFixture(t)
 	dsn, brokers := os.Getenv("RELAY_PROCESSING_TEST_DATABASE_URL"), os.Getenv("RELAY_PROCESSING_TEST_KAFKA_BROKERS")
-	if dsn == "" || brokers == "" {
-		t.Fatal("workflow requires both isolated databases and Kafka")
+	if brokers == "" {
+		t.Fatal("RELAY_PROCESSING_TEST_KAFKA_BROKERS is required")
 	}
-	pool, err := pgxpool.New(f.ctx, dsn)
-	if err != nil {
-		t.Fatal("invalid Processing test database")
-	}
-	t.Cleanup(pool.Close)
+	pool := testutil.OpenPool(t, "RELAY_PROCESSING_TEST_DATABASE_URL")
 	tx := postgres.NewTxManager(f.pool)
 	repo := newTestRepository(tx.Executor)
 	address, token := serveWorkerContent(t, f, repo, tx)
@@ -50,14 +45,14 @@ func TestCaptureProcessingRepublishRecoveryBoundary(t *testing.T) {
 	var captured struct {
 		ItemID uuid.UUID `json:"item_id"`
 	}
-	if err = json.Unmarshal(body, &captured); err != nil {
+	if err := json.Unmarshal(body, &captured); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanProcessingWorker(t, pool, captured.ItemID) })
-	if _, err = f.pool.Exec(f.ctx, `DELETE FROM content.outbox WHERE aggregate_id=$1`, captured.ItemID); err != nil {
+	if _, err := f.pool.Exec(f.ctx, `DELETE FROM content.outbox WHERE aggregate_id=$1`, captured.ItemID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.pool.Exec(
+	if _, err := f.pool.Exec(
 		f.ctx,
 		`UPDATE content.item_processing SET requested_at=now()-interval '6 minutes' WHERE item_id=$1`,
 		captured.ItemID,

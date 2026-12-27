@@ -229,13 +229,13 @@ def main():
             token = secrets.token_hex(32)
             content_override = configuration["services"]["content"]
             content_override["environment"].update({
-                "CONTENT_DELIVERY_GRPC_ENABLED": "true",
+                "CONTENT_GRPC_DELIVERY_ENABLED": "true",
                 "CONTENT_OUTBOX_ENABLED": "true",
                 "CONTENT_KAFKA_BROKERS": "kafka:${KAFKA_INTERNAL_PORT}",
-                "CONTENT_DELIVERY_GRPC_TOKEN": token,
-                "CONTENT_DELIVERY_GRPC_CERT_FILE": "/run/delivery-tls/server.crt",
-                "CONTENT_DELIVERY_GRPC_KEY_FILE": "/run/delivery-tls/server.key",
-                "CONTENT_DELIVERY_GRPC_ALLOW_INSECURE": "false",
+                "CONTENT_GRPC_DELIVERY_TOKEN": token,
+                "CONTENT_GRPC_CERT_FILE": "/run/delivery-tls/server.crt",
+                "CONTENT_GRPC_KEY_FILE": "/run/delivery-tls/server.key",
+                "CONTENT_GRPC_ALLOW_INSECURE": "false",
                 "CONTENT_RATE_READ_USER": "10000/1h/10000",
                 "CONTENT_RATE_WRITE_USER": "10000/1h/10000",
                 "CONTENT_RATE_CAPTURE_USER": "10000/1h/10000",

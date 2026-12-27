@@ -2,8 +2,6 @@ package config
 
 import (
 	"errors"
-	"net"
-	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -35,8 +33,6 @@ type WorkersConfig struct {
 
 func Load() (Config, error) {
 	cfg := Config{Log: logger.Config{ServiceName: "processing"}}
-	// Configuration errors are deliberately fixed text: env decoder errors may
-	// otherwise echo an invalid value that contains a credential.
 	if err := env.ParseWithOptions(&cfg, env.Options{Prefix: "PROCESSING_"}); err != nil {
 		return Config{}, errors.New("invalid Processing environment")
 	}
@@ -56,18 +52,8 @@ func (c Config) Validate() error {
 	if err := c.Postgres.Validate(); err != nil {
 		return err
 	}
-	if len(c.Brokers) == 0 || len(c.Brokers) > 10 {
-		return errors.New("PROCESSING_KAFKA_BROKERS requires one to ten broker addresses")
-	}
-	brokers, err := configval.HostPorts(strings.Join(c.Brokers, ","))
-	if err != nil {
-		return errors.New("PROCESSING_KAFKA_BROKERS requires host:port addresses")
-	}
-	for _, b := range brokers {
-		host, _, splitErr := net.SplitHostPort(b)
-		if splitErr != nil || strings.ContainsAny(host, " /@\\\t\r\n") {
-			return errors.New("PROCESSING_KAFKA_BROKERS requires host:port addresses")
-		}
+	if err := configval.KafkaBrokers(c.Brokers, true); err != nil {
+		return errors.New("PROCESSING_KAFKA_BROKERS requires one to ten host:port addresses")
 	}
 	return nil
 }

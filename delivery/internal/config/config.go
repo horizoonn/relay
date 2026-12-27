@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	maxKafkaBrokers     = 10
 	maxShutdownTimeout  = 30 * time.Second
 	minSigningKeyLength = 32
 )
@@ -50,9 +49,6 @@ func Load() (Config, error) {
 }
 
 func (c Config) Validate() error {
-	if c.HistoryRetention != 0 && c.HistoryRetention < domain.ReceiptLifetime {
-		return errors.New("delivery history retention must be zero or at least the send receipt lifetime")
-	}
 	if err := c.Postgres.Validate(); err != nil {
 		return err
 	}
@@ -63,6 +59,9 @@ func (c Config) Validate() error {
 		if err := configval.ListenAddr(c.MetricsAddress); err != nil {
 			return errors.New("invalid Delivery metrics address")
 		}
+	}
+	if c.HistoryRetention != 0 && c.HistoryRetention < domain.ReceiptLifetime {
+		return errors.New("delivery history retention must be zero or at least the send receipt lifetime")
 	}
 	if c.ShutdownTimeout <= 0 || c.ShutdownTimeout > maxShutdownTimeout {
 		return errors.New("DELIVERY_SHUTDOWN_TIMEOUT must be between 1ns and 30s")
@@ -76,7 +75,7 @@ func (c Config) Validate() error {
 	if err := validatePublicKeys(c.PublicKeys); err != nil {
 		return err
 	}
-	if err := configval.ListenAddr(c.ContentAddress); err != nil {
+	if err := configval.HostPort(c.ContentAddress); err != nil {
 		return errors.New("invalid Delivery Content gRPC address")
 	}
 	if err := configval.ServiceToken(c.ContentToken); err != nil {
@@ -85,7 +84,7 @@ func (c Config) Validate() error {
 	if err := validateContentTLS(c.ContentAllowInsecure, c.ContentCAFile, c.ContentServerName); err != nil {
 		return err
 	}
-	return validateKafkaBrokers(c.KafkaBrokers)
+	return configval.KafkaBrokers(c.KafkaBrokers, false)
 }
 
 func validatePublicKeys(keys map[string]string) error {
@@ -106,18 +105,6 @@ func validateContentTLS(allowInsecure bool, caFile, serverName string) error {
 	}
 	if !allowInsecure && serverName == "" {
 		return errors.New("DELIVERY_CONTENT_GRPC_SERVER_NAME is required when TLS is enabled")
-	}
-	return nil
-}
-
-func validateKafkaBrokers(brokers []string) error {
-	if len(brokers) > maxKafkaBrokers {
-		return errors.New("too many Kafka broker addresses")
-	}
-	for _, broker := range brokers {
-		if strings.TrimSpace(broker) != broker || configval.HostPort(broker) != nil {
-			return errors.New("invalid Kafka broker address")
-		}
 	}
 	return nil
 }

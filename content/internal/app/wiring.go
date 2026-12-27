@@ -130,23 +130,16 @@ func New(
 		a.metricsAddress = cfg.HTTP.MetricsAddress
 		a.metricsHandler = metrics.Handler()
 	}
-	if cfg.ProcessingGRPC.Enabled {
-		a.processingServer, err = newProcessingServer(
-			cfg.ProcessingGRPC,
-			processing.NewInternalService(repo, repo, tx),
-			log,
-		)
+	if cfg.GRPC.Enabled() {
+		var processingService *processing.InternalService
+		if cfg.GRPC.ProcessingEnabled {
+			processingService = processing.NewInternalService(repo, repo, tx)
+		}
+		a.grpcServer, err = newGRPCServer(cfg.GRPC, processingService, repo, metrics.Registry, log)
 		if err != nil {
 			return nil, err
 		}
-		a.processingAddress = cfg.ProcessingGRPC.Address
-	}
-	if cfg.DeliveryGRPC.Enabled {
-		a.deliveryServer, err = newDeliveryServer(cfg.DeliveryGRPC, repo, log)
-		if err != nil {
-			return nil, err
-		}
-		a.deliveryAddress = cfg.DeliveryGRPC.Address
+		a.grpcAddress = cfg.GRPC.Address
 	}
 	if cfg.Outbox.Enabled {
 		publisher, err := kafka.NewPublisher(cfg.Outbox.Brokers)

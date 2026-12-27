@@ -32,21 +32,25 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("default service name=%q", cfg.Log.ServiceName)
 	}
 
-	t.Run("processing gRPC opt-in", func(t *testing.T) {
-		t.Setenv("CONTENT_PROCESSING_GRPC_ENABLED", "true")
-		t.Setenv("CONTENT_PROCESSING_GRPC_ADDR", "127.0.0.1:9090")
-		t.Setenv("CONTENT_PROCESSING_GRPC_ALLOW_INSECURE", "true")
-		t.Setenv("CONTENT_PROCESSING_GRPC_TOKEN", strings.Repeat("t", 32))
-		t.Setenv("CONTENT_PROCESSING_GRPC_REQUEST_TIMEOUT", "2s")
+	t.Run("gRPC opt-in", func(t *testing.T) {
+		t.Setenv("CONTENT_GRPC_PROCESSING_ENABLED", "true")
+		t.Setenv("CONTENT_GRPC_DELIVERY_ENABLED", "true")
+		t.Setenv("CONTENT_GRPC_ADDR", "127.0.0.1:9090")
+		t.Setenv("CONTENT_GRPC_ALLOW_INSECURE", "true")
+		t.Setenv("CONTENT_GRPC_PROCESSING_TOKEN", strings.Repeat("t", 32))
+		t.Setenv("CONTENT_GRPC_DELIVERY_TOKEN", strings.Repeat("d", 32))
+		t.Setenv("CONTENT_GRPC_REQUEST_TIMEOUT", "2s")
 		enabled, loadErr := Load()
 		if loadErr != nil {
 			t.Fatal(loadErr)
 		}
-		if !enabled.ProcessingGRPC.Enabled ||
-			!enabled.ProcessingGRPC.AllowInsecure ||
-			enabled.ProcessingGRPC.Address != "127.0.0.1:9090" ||
-			enabled.ProcessingGRPC.RequestTimeout != 2*time.Second {
-			t.Fatal("processing environment was not parsed")
+		if !enabled.GRPC.Enabled() ||
+			!enabled.GRPC.ProcessingEnabled ||
+			!enabled.GRPC.DeliveryEnabled ||
+			!enabled.GRPC.AllowInsecure ||
+			enabled.GRPC.Address != "127.0.0.1:9090" ||
+			enabled.GRPC.RequestTimeout != 2*time.Second {
+			t.Fatal("gRPC environment was not parsed")
 		}
 	})
 	t.Run("service name override", func(t *testing.T) {

@@ -1,11 +1,8 @@
 package deliveryv1
 
 import (
-	"crypto/tls"
 	"errors"
-	"time"
 
-	"go.uber.org/zap"
 	"google.golang.org/grpc"
 
 	pb "github.com/horizoonn/relay/shared/pkg/proto/relay/content/delivery/v1"
@@ -15,44 +12,25 @@ import (
 )
 
 const (
-	defaultRequestTimeout = time.Second
-	maxRecvMsgBytes       = 16 << 10
-	maxSendMsgBytes       = 128 << 10
+	ServicePrefix   = "/relay.content.delivery.v1."
+	MaxRecvMsgBytes = 64 << 10
+	MaxSendMsgBytes = 512 << 10
 )
 
-type ServerOptions struct {
-	Token          string
-	TLS            *tls.Config
-	AllowInsecure  bool
-	RequestTimeout time.Duration
+func Policy(token string) grpcserver.ServicePolicy {
+	return grpcserver.ServicePolicy{
+		Prefix:         ServicePrefix,
+		Name:           "delivery",
+		Token:          token,
+		PanicMessage:   "delivery RPC failed",
+		LogUnavailable: true,
+	}
 }
 
-func NewServer(
-	reader usecase.DeliveryReader,
-	options ServerOptions,
-	log *zap.Logger,
-) (*grpc.Server, error) {
-	if reader == nil {
-		return nil, errors.New("delivery gRPC requires reader")
-	}
-	timeout := options.RequestTimeout
-	if timeout == 0 {
-		timeout = defaultRequestTimeout
-	}
-	server, err := grpcserver.NewServer(grpcserver.Options{
-		Name:            "delivery",
-		Token:           options.Token,
-		TLS:             options.TLS,
-		AllowInsecure:   options.AllowInsecure,
-		RequestTimeout:  timeout,
-		MaxRecvMsgBytes: maxRecvMsgBytes,
-		MaxSendMsgBytes: maxSendMsgBytes,
-		LogUnavailable:  true,
-		PanicMessage:    "delivery RPC failed",
-	}, log)
-	if err != nil {
-		return nil, err
+func Register(server grpc.ServiceRegistrar, reader usecase.DeliveryReader) error {
+	if server == nil || reader == nil {
+		return errors.New("delivery gRPC requires server and reader")
 	}
 	pb.RegisterContentDeliveryServiceServer(server, &handler{reader: reader})
-	return server, nil
+	return nil
 }

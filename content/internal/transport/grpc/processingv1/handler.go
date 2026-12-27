@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"strings"
+	"unicode/utf8"
 	"uuid"
 
 	"google.golang.org/grpc/codes"
@@ -171,7 +172,7 @@ func correlationIDFromMetadata(ctx context.Context) string {
 			continue
 		}
 		value := strings.TrimSpace(values[0])
-		if value != "" && len(value) <= 128 && !strings.ContainsAny(value, "\r\n\x00") {
+		if value != "" && len(value) <= 128 && utf8.ValidString(value) && !strings.ContainsAny(value, "\r\n\x00") {
 			return value
 		}
 	}

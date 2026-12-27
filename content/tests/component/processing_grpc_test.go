@@ -22,6 +22,7 @@ import (
 	contract "github.com/horizoonn/relay/shared/pkg/processing/v1"
 	pb "github.com/horizoonn/relay/shared/pkg/proto/relay/content/processing/v1"
 
+	grpcserver "github.com/horizoonn/relay/content/internal/transport/grpc"
 	processinggrpc "github.com/horizoonn/relay/content/internal/transport/grpc/processingv1"
 	"github.com/horizoonn/relay/content/internal/usecase/processing"
 )
@@ -31,16 +32,17 @@ func TestCaptureBeginApplyReadRetryDeleteThroughGRPC(t *testing.T) {
 	tx := postgres.NewTxManager(f.pool)
 	repo := newTestRepository(tx.Executor)
 	token := uuid.New().String()
-	server, err := processinggrpc.NewServer(
-		processinggrpc.NewHandler(processing.NewInternalService(repo, repo, tx)),
-		processinggrpc.ServerOptions{
-			Token:          token,
-			AllowInsecure:  true,
-			RequestTimeout: 5 * time.Second,
-		},
-		zap.NewNop(),
-	)
+	server, err := grpcserver.NewServer(grpcserver.Options{
+		Services:        []grpcserver.ServicePolicy{processinggrpc.Policy(token)},
+		AllowInsecure:   true,
+		RequestTimeout:  5 * time.Second,
+		MaxRecvMsgBytes: processinggrpc.MaxRecvMsgBytes,
+		MaxSendMsgBytes: processinggrpc.MaxSendMsgBytes,
+	}, zap.NewNop())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = processinggrpc.Register(server, processinggrpc.NewHandler(processing.NewInternalService(repo, repo, tx))); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := (&net.ListenConfig{}).Listen(f.ctx, "tcp", "127.0.0.1:0")

@@ -154,6 +154,11 @@ def main(publicfetch):
                 names = {name for name, _ in labels}
                 if metric == "relay_processing_errors_total":
                     assert names == {"component", "reason"}
+                elif metric.startswith("relay_grpc_server_duration_seconds_"):
+                    expected = {"method", "code"}
+                    if metric.endswith("_bucket"):
+                        expected.add("le")
+                    assert names == expected, "unexpected gRPC metric labels"
                 elif metric.startswith("relay_http_"):
                     assert names <= {"operation", "status", "le"}, "unbounded HTTP metric label"
                 else:

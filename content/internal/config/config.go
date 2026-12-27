@@ -15,8 +15,7 @@ import (
 type Config struct {
 	ProcessingRetentionEnabled bool `env:"PROCESSING_RETENTION_ENABLED" envDefault:"false"`
 	Outbox                     OutboxConfig
-	ProcessingGRPC             GRPCServerConfig `envPrefix:"PROCESSING_GRPC_"`
-	DeliveryGRPC               GRPCServerConfig `envPrefix:"DELIVERY_GRPC_"`
+	GRPC                       GRPCServerConfig `envPrefix:"GRPC_"`
 	Log                        logger.Config
 	App                        AppConfig
 	HTTP                       HTTPConfig
@@ -38,13 +37,19 @@ type HTTPConfig struct {
 }
 
 type GRPCServerConfig struct {
-	Enabled        bool          `env:"ENABLED" envDefault:"false"`
-	Address        string        `env:"ADDR"`
-	Token          string        `env:"TOKEN"`
-	AllowInsecure  bool          `env:"ALLOW_INSECURE" envDefault:"false"`
-	CertFile       string        `env:"CERT_FILE"`
-	KeyFile        string        `env:"KEY_FILE"`
-	RequestTimeout time.Duration `env:"REQUEST_TIMEOUT" envDefault:"5s"`
+	Address           string        `env:"ADDR" envDefault:":9090"`
+	AllowInsecure     bool          `env:"ALLOW_INSECURE" envDefault:"false"`
+	CertFile          string        `env:"CERT_FILE"`
+	KeyFile           string        `env:"KEY_FILE"`
+	RequestTimeout    time.Duration `env:"REQUEST_TIMEOUT" envDefault:"5s"`
+	ProcessingEnabled bool          `env:"PROCESSING_ENABLED" envDefault:"false"`
+	ProcessingToken   string        `env:"PROCESSING_TOKEN"`
+	DeliveryEnabled   bool          `env:"DELIVERY_ENABLED" envDefault:"false"`
+	DeliveryToken     string        `env:"DELIVERY_TOKEN"`
+}
+
+func (c GRPCServerConfig) Enabled() bool {
+	return c.ProcessingEnabled || c.DeliveryEnabled
 }
 
 type OutboxConfig struct {
@@ -71,14 +76,10 @@ type RateLimitConfig struct {
 
 func Load() (Config, error) {
 	cfg := Config{
-		ProcessingGRPC: GRPCServerConfig{Address: ":9090"},
-		DeliveryGRPC:   GRPCServerConfig{Address: ":9091"},
 		Log: logger.Config{
 			ServiceName: "content",
 		},
 	}
-	// Configuration errors are deliberately fixed text: env decoder errors may
-	// otherwise echo an invalid value that contains a credential.
 	if err := env.ParseWithOptions(&cfg, env.Options{
 		Prefix: "CONTENT_",
 	}); err != nil {

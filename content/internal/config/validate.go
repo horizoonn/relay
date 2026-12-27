@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/horizoonn/relay/platform/pkg/configval"
@@ -19,11 +18,8 @@ func (c Config) Validate() error {
 	if c.Outbox.Enabled && c.Postgres.MaxConns < 2 {
 		return errors.New("outbox requires at least two PostgreSQL connections")
 	}
-	if err := c.ProcessingGRPC.validate(); err != nil {
-		return fmt.Errorf("validate processing gRPC config: %w", err)
-	}
-	if err := c.DeliveryGRPC.validate(); err != nil {
-		return fmt.Errorf("validate Delivery gRPC config: %w", err)
+	if err := c.GRPC.validate(); err != nil {
+		return fmt.Errorf("validate gRPC config: %w", err)
 	}
 	if err := c.HTTP.validate(); err != nil {
 		return fmt.Errorf("validate HTTP config: %w", err)
@@ -65,24 +61,55 @@ func (c HTTPConfig) validate() error {
 }
 
 func (c GRPCServerConfig) validate() error {
-	if !c.Enabled {
+	if !c.Enabled() {
+		if c.AllowInsecure || c.CertFile != "" || c.KeyFile != "" || c.ProcessingToken != "" || c.DeliveryToken != "" {
+			return errors.New("disabled gRPC server must not configure credentials or TLS settings")
+		}
 		return nil
 	}
 	if err := configval.ListenAddr(c.Address); err != nil {
 		return fmt.Errorf("gRPC listen address: %w", err)
 	}
-	if err := configval.ServiceToken(c.Token); err != nil {
-		return fmt.Errorf("gRPC service token: %w", err)
-	}
-	if c.AllowInsecure {
-		if c.CertFile != "" || c.KeyFile != "" {
-			return errors.New("development plaintext cannot also specify gRPC TLS files")
-		}
-	} else if c.CertFile == "" || c.KeyFile == "" {
-		return errors.New("gRPC requires TLS cert/key or explicit development plaintext")
-	}
 	if c.RequestTimeout <= 0 || c.RequestTimeout > 15*time.Second {
 		return errors.New("gRPC request timeout must be positive and at most 15s")
+	}
+	if err := validateGRPCTLS(c.AllowInsecure, c.CertFile, c.KeyFile); err != nil {
+		return err
+	}
+	if err := validateGRPCServiceToken("processing", c.ProcessingEnabled, c.ProcessingToken); err != nil {
+		return err
+	}
+	if err := validateGRPCServiceToken("delivery", c.DeliveryEnabled, c.DeliveryToken); err != nil {
+		return err
+	}
+	if c.ProcessingEnabled && c.DeliveryEnabled && c.ProcessingToken == c.DeliveryToken {
+		return errors.New("processing and delivery gRPC tokens must differ")
+	}
+	return nil
+}
+
+func validateGRPCTLS(allowInsecure bool, certFile, keyFile string) error {
+	if allowInsecure {
+		if certFile != "" || keyFile != "" {
+			return errors.New("development plaintext cannot also specify gRPC TLS files")
+		}
+		return nil
+	}
+	if certFile == "" || keyFile == "" {
+		return errors.New("gRPC requires TLS cert/key or explicit development plaintext")
+	}
+	return nil
+}
+
+func validateGRPCServiceToken(name string, enabled bool, token string) error {
+	if !enabled {
+		if token != "" {
+			return fmt.Errorf("disabled %s gRPC service must not configure a token", name)
+		}
+		return nil
+	}
+	if err := configval.ServiceToken(token); err != nil {
+		return fmt.Errorf("%s gRPC service token: %w", name, err)
 	}
 	return nil
 }
@@ -94,16 +121,8 @@ func (c OutboxConfig) validate() error {
 	if !c.Enabled {
 		return nil
 	}
-	if len(c.Brokers) == 0 || len(c.Brokers) > 10 {
-		return errors.New("CONTENT_KAFKA_BROKERS requires one to ten broker addresses")
-	}
-	for _, b := range c.Brokers {
-		if strings.ContainsAny(b, " /@\\\t\r\n") {
-			return errors.New("CONTENT_KAFKA_BROKERS requires host:port addresses")
-		}
-	}
-	if _, err := configval.HostPorts(strings.Join(c.Brokers, ",")); err != nil {
-		return errors.New("CONTENT_KAFKA_BROKERS requires host:port addresses")
+	if err := configval.KafkaBrokers(c.Brokers, true); err != nil {
+		return fmt.Errorf("CONTENT_KAFKA_BROKERS: %w", err)
 	}
 	return nil
 }

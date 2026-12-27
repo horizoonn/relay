@@ -13,60 +13,51 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 
+	"github.com/horizoonn/relay/platform/pkg/lifecycle"
+
 	"github.com/horizoonn/relay/content/internal/worker"
 )
 
 type App struct {
-	cleaner                 *worker.Cleaner
-	outbox                  *worker.Outbox
-	receipts                *worker.ReceiptCleanup
-	closePublisher          func()
-	processingServer        *grpc.Server
-	processingAddress       string
-	deliveryServer          *grpc.Server
-	deliveryAddress         string
-	processingListenAddress atomic.Pointer[string]
-	deliveryListenAddress   atomic.Pointer[string]
-	metricsAddress          string
-	metricsHandler          http.Handler
-	metricsListenAddress    atomic.Pointer[string]
-	log                     *zap.Logger
-	server                  *http.Server
-	pool                    *pgxpool.Pool
-	redis                   *redis.Client
-	shutdownTimeout         time.Duration
-	acceptingRequests       atomic.Bool
-	listenAddress           atomic.Pointer[string]
+	cleaner           *worker.Cleaner
+	outbox            *worker.Outbox
+	receipts          *worker.ReceiptCleanup
+	closePublisher    func()
+	grpcServer        *grpc.Server
+	grpcAddress       string
+	grpcListenAddress atomic.Pointer[string]
+	metricsAddress    string
+	metricsHandler    http.Handler
+	log               *zap.Logger
+	server            *http.Server
+	pool              *pgxpool.Pool
+	redis             *redis.Client
+	shutdownTimeout   time.Duration
+	acceptingRequests atomic.Bool
+	listenAddress     atomic.Pointer[string]
 }
 
 func (a *App) HTTPAddress() string {
 	return loadAddress(&a.listenAddress)
 }
 
-func (a *App) ProcessingAddress() string {
-	return loadAddress(&a.processingListenAddress)
+func (a *App) GRPCAddress() string {
+	return loadAddress(&a.grpcListenAddress)
 }
 
-func (a *App) DeliveryAddress() string {
-	return loadAddress(&a.deliveryListenAddress)
+func (a *App) Run(ctx context.Context) error {
+	return lifecycle.Run(ctx, a.shutdownTimeout, a.serve, a.closeResources)
 }
 
-func (a *App) MetricsAddress() string {
-	return loadAddress(&a.metricsListenAddress)
-}
-
-func (a *App) Run(ctx context.Context) (runErr error) {
+func (a *App) closeResources() error {
 	defer a.pool.Close()
 	if a.closePublisher != nil {
 		defer a.closePublisher()
 	}
-	defer func() {
-		if err := a.redis.Close(); err != nil {
-			runErr = errors.Join(runErr, fmt.Errorf("close Redis: %w", err))
-		}
-	}()
-
-	return a.serve(ctx)
+	if err := a.redis.Close(); err != nil {
+		return fmt.Errorf("close Redis: %w", err)
+	}
+	return nil
 }
 
 func (a *App) checkReadiness(ctx context.Context) error {

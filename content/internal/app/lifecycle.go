@@ -6,18 +6,19 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"slices"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmetrics"
+	"github.com/horizoonn/relay/platform/pkg/lifecycle"
 )
 
-func (a *App) serve(ctx context.Context) error {
-	if a.processingServer != nil {
-		defer a.processingServer.Stop()
+func (a *App) serve(ctx context.Context) (runErr error) {
+	if a.grpcServer != nil {
+		defer a.grpcServer.Stop()
 	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.server.Addr)
 	if err != nil {
@@ -25,29 +26,18 @@ func (a *App) serve(ctx context.Context) error {
 	}
 	defer func() { _ = listener.Close() }()
 
-	var processingListener net.Listener
-	if a.processingServer != nil {
-		processingListener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", a.processingAddress)
+	var grpcListener net.Listener
+	if a.grpcServer != nil {
+		grpcListener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", a.grpcAddress)
 		if err != nil {
-			return fmt.Errorf("listen processing gRPC: %w", err)
+			return fmt.Errorf("listen gRPC: %w", err)
 		}
-		defer func() { _ = processingListener.Close() }()
-		storeAddress(&a.processingListenAddress, processingListener.Addr().String())
-	}
-
-	var deliveryListener net.Listener
-	if a.deliveryServer != nil {
-		defer a.deliveryServer.Stop()
-		deliveryListener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", a.deliveryAddress)
-		if err != nil {
-			return fmt.Errorf("listen Delivery gRPC: %w", err)
-		}
-		defer func() { _ = deliveryListener.Close() }()
-		storeAddress(&a.deliveryListenAddress, deliveryListener.Addr().String())
+		defer func() { _ = grpcListener.Close() }()
+		storeAddress(&a.grpcListenAddress, grpcListener.Addr().String())
 	}
 
 	if a.metricsAddress != "" && a.metricsHandler != nil {
-		metricsAddr, stopMetrics, metricsErr := httpmetrics.StartWithAddr(
+		stopMetrics, metricsErr := httpmetrics.Start(
 			ctx,
 			a.metricsAddress,
 			a.metricsHandler,
@@ -57,32 +47,30 @@ func (a *App) serve(ctx context.Context) error {
 			return metricsErr
 		}
 		defer stopMetrics()
-		storeAddress(&a.metricsListenAddress, metricsAddr)
-		a.log.Info("Content internal metrics server started", zap.String("address", metricsAddr))
 	}
 
 	storeAddress(&a.listenAddress, listener.Addr().String())
-	serveErr := make(chan error, 3)
+	serveErr := make(chan error, 2)
 	servers := 1
 	go serveHTTP(a.server, listener, "HTTP", serveErr)
-	if processingListener != nil {
+	if grpcListener != nil {
 		servers++
-		go serveGRPC(a.processingServer, processingListener, "processing", serveErr)
-		a.log.Info("Content processing gRPC started", zap.String("address", processingListener.Addr().String()))
-	}
-	if deliveryListener != nil {
-		servers++
-		go serveGRPC(a.deliveryServer, deliveryListener, "Delivery", serveErr)
-		a.log.Info("Content Delivery gRPC started", zap.String("address", deliveryListener.Addr().String()))
+		go serveGRPC(a.grpcServer, grpcListener, serveErr)
+		a.log.Info("Content gRPC server started", zap.String("address", grpcListener.Addr().String()))
 	}
 
 	stopWorkers := a.startBackgroundWorkers(ctx)
-	defer stopWorkers()
+	drainTimeout := a.shutdownTimeout / 2
+	defer func() {
+		if err := stopWorkers(drainTimeout); err != nil {
+			a.log.Error("Content background workers shutdown deadline exceeded", zap.Duration("timeout", drainTimeout))
+			runErr = errors.Join(runErr, err)
+		}
+	}()
 
 	a.acceptingRequests.Store(true)
 	a.log.Info("Content HTTP server started", zap.String("address", listener.Addr().String()))
 
-	var runErr error
 	select {
 	case runErr = <-serveErr:
 		servers--
@@ -97,33 +85,21 @@ func (a *App) serve(ctx context.Context) error {
 	return runErr
 }
 
-func (a *App) startBackgroundWorkers(ctx context.Context) func() {
-	var stops []func()
-	start := func(run func(context.Context)) {
-		workerCtx, cancel := context.WithCancel(ctx)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			run(workerCtx)
-		}()
-		stops = append(stops, func() {
-			cancel()
-			<-done
-		})
-	}
+func (a *App) startBackgroundWorkers(ctx context.Context) func(time.Duration) error {
+	workerCtx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
 	if a.outbox != nil {
-		start(a.outbox.Run)
+		workers.Go(func() { a.outbox.Run(workerCtx) })
 	}
 	if a.cleaner != nil {
-		start(a.cleaner.Run)
+		workers.Go(func() { a.cleaner.Run(workerCtx) })
 	}
 	if a.receipts != nil {
-		start(a.receipts.Run)
+		workers.Go(func() { a.receipts.Run(workerCtx) })
 	}
-	return func() {
-		for _, stop := range slices.Backward(stops) {
-			stop()
-		}
+	return func(timeout time.Duration) error {
+		cancel()
+		return lifecycle.WaitWorkers(&workers, timeout)
 	}
 }
 
@@ -138,13 +114,13 @@ func serveHTTP(server *http.Server, listener net.Listener, name string, results 
 	results <- err
 }
 
-func serveGRPC(server *grpc.Server, listener net.Listener, name string, results chan<- error) {
+func serveGRPC(server *grpc.Server, listener net.Listener, results chan<- error) {
 	err := server.Serve(listener)
 	if errors.Is(err, grpc.ErrServerStopped) {
 		err = nil
 	}
 	if err != nil {
-		err = fmt.Errorf("serve %s gRPC: %w", name, err)
+		err = fmt.Errorf("serve gRPC: %w", err)
 	}
 	results <- err
 }
@@ -152,35 +128,25 @@ func serveGRPC(server *grpc.Server, listener net.Listener, name string, results 
 func (a *App) shutdown(ctx context.Context) error {
 	var shutdownErr error
 
-	shutdownTimeout := a.shutdownTimeout
-	if a.processingServer != nil {
+	shutdownTimeout := a.shutdownTimeout / 2
+	if a.grpcServer != nil {
 		shutdownTimeout = min(shutdownTimeout, 15*time.Second)
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 
 	grpcDone := make(chan struct{})
-	if a.processingServer != nil {
+	if a.grpcServer != nil {
 		go func() {
-			a.processingServer.GracefulStop()
+			a.grpcServer.GracefulStop()
 			close(grpcDone)
-		}()
-	}
-	deliveryDone := make(chan struct{})
-	if a.deliveryServer != nil {
-		go func() {
-			a.deliveryServer.GracefulStop()
-			close(deliveryDone)
 		}()
 	}
 	if err := shutdownHTTP(shutdownCtx, a.server, "HTTP"); err != nil {
 		shutdownErr = errors.Join(shutdownErr, err)
 	}
-	if a.processingServer != nil {
-		shutdownErr = errors.Join(shutdownErr, awaitGRPCStop(shutdownCtx, a.processingServer, grpcDone, "processing"))
-	}
-	if a.deliveryServer != nil {
-		shutdownErr = errors.Join(shutdownErr, awaitGRPCStop(shutdownCtx, a.deliveryServer, deliveryDone, "Delivery"))
+	if a.grpcServer != nil {
+		shutdownErr = errors.Join(shutdownErr, awaitGRPCStop(shutdownCtx, a.grpcServer, grpcDone))
 	}
 	return shutdownErr
 }
@@ -201,7 +167,6 @@ func awaitGRPCStop(
 	ctx context.Context,
 	server *grpc.Server,
 	done <-chan struct{},
-	name string,
 ) error {
 	select {
 	case <-done:
@@ -209,6 +174,6 @@ func awaitGRPCStop(
 	case <-ctx.Done():
 		server.Stop()
 		<-done
-		return fmt.Errorf("shutdown %s gRPC: %w", name, ctx.Err())
+		return fmt.Errorf("shutdown gRPC: %w", ctx.Err())
 	}
 }

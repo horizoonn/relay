@@ -17,7 +17,7 @@ var _ prometheus.Collector = (*Metrics)(nil)
 
 type Metrics struct {
 	ObserveHTTP  func(httpmiddleware.RequestObservation)
-	registry     *prometheus.Registry
+	Registry     *prometheus.Registry
 	read         func(context.Context) (outbox.Stats, error)
 	up           *prometheus.Desc
 	pending      *prometheus.Desc
@@ -30,7 +30,7 @@ type Metrics struct {
 
 func New(read func(context.Context) (outbox.Stats, error)) *Metrics {
 	m := &Metrics{
-		registry: prometheus.NewRegistry(),
+		Registry: prometheus.NewRegistry(),
 		read:     read,
 		up: prometheus.NewDesc(
 			"relay_content_snapshot_up",
@@ -69,13 +69,13 @@ func New(read func(context.Context) (outbox.Stats, error)) *Metrics {
 			Help: "Rows removed by committed processing retention batches.",
 		}, []string{"kind"}),
 	}
-	m.registry.MustRegister(m, m.publications, m.cleanup, m.removed)
-	m.ObserveHTTP = httpmetrics.Register(m.registry)
+	m.Registry.MustRegister(m, m.publications, m.cleanup, m.removed)
+	m.ObserveHTTP = httpmetrics.Register(m.Registry)
 	return m
 }
 
 func (m *Metrics) Handler() http.Handler {
-	return httpmetrics.Handler(m.registry)
+	return httpmetrics.Handler(m.Registry)
 }
 
 func (m *Metrics) Describe(ch chan<- *prometheus.Desc) {

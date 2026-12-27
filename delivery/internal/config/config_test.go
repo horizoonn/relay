@@ -10,7 +10,7 @@ func setBaseDeliveryEnv(t *testing.T) {
 	t.Setenv("DELIVERY_CURSOR_SIGNING_KEY", strings.Repeat("k", 32))
 	t.Setenv("DELIVERY_ALLOWED_ORIGIN", "https://localhost")
 	t.Setenv("DELIVERY_ACCESS_PUBLIC_KEY_FILES", "local-1=/tmp/key.pem")
-	t.Setenv("DELIVERY_CONTENT_GRPC_ADDR", "content:9091")
+	t.Setenv("DELIVERY_CONTENT_GRPC_ADDR", "content:9090")
 	t.Setenv("DELIVERY_CONTENT_GRPC_TOKEN", strings.Repeat("t", 32))
 	t.Setenv("DELIVERY_CONTENT_GRPC_ALLOW_INSECURE", "false")
 	t.Setenv("DELIVERY_CONTENT_GRPC_SERVER_NAME", "content")
@@ -122,6 +122,16 @@ func TestConfigValidateFields(t *testing.T) {
 			name:   "empty key path",
 			envKey: "DELIVERY_ACCESS_PUBLIC_KEY_FILES",
 			envVal: "k1= ",
+		},
+		{
+			name:   "content grpc addr missing host",
+			envKey: "DELIVERY_CONTENT_GRPC_ADDR",
+			envVal: ":9090",
+		},
+		{
+			name:   "content grpc addr port zero",
+			envKey: "DELIVERY_CONTENT_GRPC_ADDR",
+			envVal: "content:0",
 		},
 	}
 

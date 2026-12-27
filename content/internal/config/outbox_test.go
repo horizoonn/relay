@@ -3,6 +3,7 @@ package config
 import "testing"
 
 func TestOutboxSubscriptionValidation(t *testing.T) {
+	t.Parallel()
 	if err := (OutboxConfig{}).validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +31,7 @@ func TestOutboxSubscriptionValidation(t *testing.T) {
 }
 
 func TestPendingRepublishRequiresPublisher(t *testing.T) {
+	t.Parallel()
 	if (OutboxConfig{RepublishEnabled: true}).validate() == nil {
 		t.Fatal("republish enabled without publisher")
 	}
