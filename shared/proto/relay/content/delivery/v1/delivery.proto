@@ -6,43 +6,54 @@ option go_package = "github.com/horizoonn/relay/shared/pkg/proto/relay/content/d
 
 // ContentDeliveryService permits owner-scoped URL/Text reads by Delivery.
 service ContentDeliveryService {
+  // CheckItem verifies that an Item exists and is owned by owner_id.
   rpc CheckItem(CheckItemRequest) returns (CheckItemResponse);
+  // GetItemStates returns liveness state for a batch of Item identifiers.
   rpc GetItemStates(GetItemStatesRequest) returns (GetItemStatesResponse);
+  // GetItemsForOwner returns accessible Item cards owned by owner_id.
   rpc GetItemsForOwner(GetItemsForOwnerRequest) returns (GetItemsForOwnerResponse);
 }
 
+// CheckItemRequest identifies the owner and Item to authorize for delivery.
 message CheckItemRequest {
   string owner_id = 1;
   string item_id = 2;
 }
 
+// CheckItemResponse confirms Item accessibility.
 message CheckItemResponse {}
 
+// GetItemsForOwnerRequest requests Item cards for one owner.
 message GetItemsForOwnerRequest {
   string owner_id = 1;
   // One to 50 distinct identifiers. Omitted response entries are inaccessible.
   repeated string item_ids = 2;
 }
 
+// GetItemsForOwnerResponse lists accessible Item cards.
 message GetItemsForOwnerResponse {
   repeated ItemCard items = 1;
 }
 
+// ItemCard carries display metadata for an accessible Item.
 message ItemCard {
   string item_id = 1;
   string source_type = 2;
   optional string display_title = 3;
 }
 
+// GetItemStatesRequest requests liveness states for a batch of Items.
 message GetItemStatesRequest {
   // One to 50 distinct identifiers. The response contains one state per requested Item.
   repeated string item_ids = 1;
 }
 
+// GetItemStatesResponse returns one liveness state per requested Item.
 message GetItemStatesResponse {
   repeated ItemState items = 1;
 }
 
+// ItemState reports whether an Item is still present in Content.
 message ItemState {
   string item_id = 1;
   optional bool present = 2;

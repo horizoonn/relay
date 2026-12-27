@@ -21,6 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// CheckItemRequest identifies the owner and Item to authorize for delivery.
 type CheckItemRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	OwnerId       string                 `protobuf:"bytes,1,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
@@ -73,6 +74,7 @@ func (x *CheckItemRequest) GetItemId() string {
 	return ""
 }
 
+// CheckItemResponse confirms Item accessibility.
 type CheckItemResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -109,6 +111,7 @@ func (*CheckItemResponse) Descriptor() ([]byte, []int) {
 	return file_relay_content_delivery_v1_delivery_proto_rawDescGZIP(), []int{1}
 }
 
+// GetItemsForOwnerRequest requests Item cards for one owner.
 type GetItemsForOwnerRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	OwnerId string                 `protobuf:"bytes,1,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
@@ -162,6 +165,7 @@ func (x *GetItemsForOwnerRequest) GetItemIds() []string {
 	return nil
 }
 
+// GetItemsForOwnerResponse lists accessible Item cards.
 type GetItemsForOwnerResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Items         []*ItemCard            `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
@@ -206,6 +210,7 @@ func (x *GetItemsForOwnerResponse) GetItems() []*ItemCard {
 	return nil
 }
 
+// ItemCard carries display metadata for an accessible Item.
 type ItemCard struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ItemId        string                 `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
@@ -266,6 +271,7 @@ func (x *ItemCard) GetDisplayTitle() string {
 	return ""
 }
 
+// GetItemStatesRequest requests liveness states for a batch of Items.
 type GetItemStatesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One to 50 distinct identifiers. The response contains one state per requested Item.
@@ -311,6 +317,7 @@ func (x *GetItemStatesRequest) GetItemIds() []string {
 	return nil
 }
 
+// GetItemStatesResponse returns one liveness state per requested Item.
 type GetItemStatesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Items         []*ItemState           `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
@@ -355,6 +362,7 @@ func (x *GetItemStatesResponse) GetItems() []*ItemState {
 	return nil
 }
 
+// ItemState reports whether an Item is still present in Content.
 type ItemState struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ItemId        string                 `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`

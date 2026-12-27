@@ -203,7 +203,7 @@ tasks:
     desc: Generate Go code from protobuf contracts
     deps: [tools:buf, tools:protoc-plugins]
     cmds:
-      - (cd shared/proto && "{{.BUF}}" generate --template buf.gen.yml)
+      - (cd shared/proto && "{{.BUF}}" generate --template buf.gen.yaml)
 
   proto:deps:
     desc: Explicitly update pinned protobuf dependencies
