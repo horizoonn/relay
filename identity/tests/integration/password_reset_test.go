@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"
@@ -221,13 +222,12 @@ func TestConcurrentPasswordReset(t *testing.T) {
 		t.Fatal("first reset did not reach commit barrier")
 	}
 	go func() { secondDone <- second.ResetPassword(ctx, f.raw, replacementPassword) }()
-	var pid uint32
 	select {
-	case pid = <-waitingPID:
+	case <-waitingPID:
 	case <-ctx.Done():
 		t.Fatal("second reset did not attempt account lock")
 	}
-	waitForAccountLock(t, ctx, f.pool, pid, <-heldPID)
+	testutil.WaitForBlocked(t, f.pool, int32(<-heldPID))
 	unblock()
 	if err := <-firstDone; err != nil {
 		t.Fatal(err)

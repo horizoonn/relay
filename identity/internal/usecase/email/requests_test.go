@@ -42,6 +42,7 @@ func (l *requestLimiter) Allow(
 }
 
 func TestRequestsQueueEncryptedPayload(t *testing.T) {
+	t.Parallel()
 	cipher, err := NewCipher([]byte("unit-mail-encryption-key-at-least-32-bytes"))
 	if err != nil {
 		t.Fatal(err)

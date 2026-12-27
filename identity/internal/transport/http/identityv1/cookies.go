@@ -3,12 +3,14 @@ package identityv1
 import (
 	"net/http"
 	"time"
+
+	"github.com/horizoonn/relay/platform/pkg/httpmiddleware"
 )
 
 const (
-	accessCookieName  = "__Host-relay_access"
-	refreshCookieName = "__Secure-relay_refresh"
-	csrfCookieName    = "__Host-relay_csrf"
+	accessCookieName  = httpmiddleware.AccessCookieName
+	refreshCookieName = httpmiddleware.RefreshCookieName
+	csrfCookieName    = httpmiddleware.CSRFCookieName
 )
 
 type cookieSpec struct {

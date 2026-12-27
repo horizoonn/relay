@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
@@ -115,38 +116,12 @@ func TestRefreshRechecksAccountAfterWaitingForLock(t *testing.T) {
 		_, refreshErr := service.Refresh(ctx, f.rawRefresh, f.rawCSRF)
 		finished <- refreshErr
 	}()
-	var refreshPID uint32
 	select {
-	case refreshPID = <-backendPID:
+	case <-backendPID:
 	case <-ctx.Done():
 		t.Fatal("refresh never attempted the account lock")
 	}
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	const waitingForBlocker = `
-        SELECT EXISTS (
-            SELECT 1 FROM pg_stat_activity
-            WHERE pid = $1 AND wait_event_type = 'Lock'
-                AND $2 = ANY(pg_blocking_pids(pid))
-        )
-    `
-	for {
-		var waiting bool
-		if observeErr := f.pool.QueryRow(ctx, waitingForBlocker, refreshPID,
-			blocker.Conn().PgConn().PID()).Scan(&waiting); observeErr != nil {
-			t.Fatal(observeErr)
-		}
-		if waiting {
-			break
-		}
-		select {
-		case <-finished:
-			t.Fatal("refresh completed before PostgreSQL observed the account lock wait")
-		case <-ctx.Done():
-			t.Fatal("PostgreSQL did not observe the account lock wait")
-		case <-ticker.C:
-		}
-	}
+	testutil.WaitForBlocked(t, f.pool, int32(blocker.Conn().PgConn().PID()))
 	if commitErr := blocker.Commit(ctx); commitErr != nil {
 		t.Fatal(commitErr)
 	}

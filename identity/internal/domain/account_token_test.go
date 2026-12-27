@@ -8,6 +8,7 @@ import (
 )
 
 func TestAccountTokenLifetimeAndState(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	valid := AccountToken{
 		Hash:      [32]byte{1},

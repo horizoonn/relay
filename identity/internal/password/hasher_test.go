@@ -9,6 +9,7 @@ import (
 )
 
 func TestNewPasswordPolicy(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		value string
@@ -46,6 +47,7 @@ func TestNewPasswordPolicy(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			err := ValidateNew(test.value)
 			if (err == nil) != test.valid {
 				t.Fatalf("valid=%t error=%v", test.valid, err)
@@ -58,6 +60,7 @@ func TestNewPasswordPolicy(t *testing.T) {
 }
 
 func TestPasswordSlotIsReleasedOnVerificationError(t *testing.T) {
+	t.Parallel()
 	s := &Hasher{
 		slots: make(chan struct{}, 1),
 	}
@@ -70,13 +73,14 @@ func TestPasswordSlotIsReleasedOnVerificationError(t *testing.T) {
 }
 
 func TestPasswordSlotWaitCanBeCanceled(t *testing.T) {
+	t.Parallel()
 	s := &Hasher{
 		slots: make(chan struct{}, 1),
 	}
-	if err := s.acquire(context.Background()); err != nil {
+	if err := s.acquire(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	finished := make(chan error, 1)
 	go func() { finished <- s.acquire(ctx) }()
@@ -90,7 +94,7 @@ func TestPasswordSlotWaitCanBeCanceled(t *testing.T) {
 		t.Fatal("canceled request is still waiting for Argon2 slot")
 	}
 	<-s.slots
-	if err := s.acquire(context.Background()); err != nil {
+	if err := s.acquire(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	<-s.slots
@@ -104,6 +108,7 @@ func TestPasswordSlotWaitCanBeCanceled(t *testing.T) {
 }
 
 func TestPasswordSlotWaitIsBounded(t *testing.T) {
+	t.Parallel()
 	s := &Hasher{
 		slots: make(chan struct{}, 1),
 	}

@@ -33,40 +33,43 @@ func (a *App) runSessionCleanup(ctx context.Context) {
 }
 
 func (a *App) cleanExpiredSessions(ctx context.Context) {
+	cutoff := time.Now().UTC().Add(-sessionCleanupGrace)
+	fixedCutoff := func() time.Time { return cutoff }
+	a.drainExpired(ctx, a.tokens, func() time.Time { return time.Now().UTC() }, tokenCleanupBatchSize, "expired account token cleanup failed", "", "")
+	a.drainExpired(ctx, a.sessions, fixedCutoff, sessionCleanupBatchSize, "expired session cleanup failed", "deleted_sessions", "expired sessions deleted")
+}
+
+func (a *App) drainExpired(
+	ctx context.Context,
+	clean expiredCleaner,
+	cutoff func() time.Time,
+	batchSize int,
+	errMsg, countField, doneMsg string,
+) {
+	if clean == nil {
+		return
+	}
 	cycleCtx, cancel := context.WithTimeout(ctx, sessionCleanupBudget)
 	defer cancel()
-	cutoff := time.Now().UTC().Add(-sessionCleanupGrace)
-	if a.tokens != nil {
-		for cycleCtx.Err() == nil {
-			deleted, err := a.tokens(cycleCtx, time.Now().UTC(), tokenCleanupBatchSize)
-			if err != nil {
-				if ctx.Err() == nil {
-					a.log.Error("expired account token cleanup failed", logger.ErrorFields(err)...)
-				}
-				break
-			}
-			if deleted < tokenCleanupBatchSize {
-				break
-			}
-		}
-	}
 	var total int64
 	for cycleCtx.Err() == nil {
-		deleted, err := a.sessions(cycleCtx, cutoff, sessionCleanupBatchSize)
+		deleted, err := clean(cycleCtx, cutoff(), batchSize)
 		if err != nil {
 			if ctx.Err() == nil {
-				a.log.Error("expired session cleanup failed", append([]zap.Field{
-					zap.Int64("deleted_sessions", total),
-				}, logger.ErrorFields(err)...)...)
+				fields := logger.ErrorFields(err)
+				if countField != "" {
+					fields = append([]zap.Field{zap.Int64(countField, total)}, fields...)
+				}
+				a.log.Error(errMsg, fields...)
 			}
 			return
 		}
 		total += deleted
-		if deleted < sessionCleanupBatchSize {
+		if deleted < int64(batchSize) {
 			break
 		}
 	}
-	if total > 0 {
-		a.log.Info("expired sessions deleted", zap.Int64("count", total))
+	if doneMsg != "" && total > 0 {
+		a.log.Info(doneMsg, zap.Int64("count", total))
 	}
 }

@@ -3,12 +3,11 @@ package session_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 	"uuid"
-
-	"github.com/stretchr/testify/require"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/secret"
@@ -29,6 +28,7 @@ func (tx *replayTransaction) WithinTransaction(
 }
 
 func TestRefreshReplayCommitsRevocationBeforeAuthenticationError(t *testing.T) {
+	t.Parallel()
 	storageErr := errors.New("revocation failed")
 	for _, tc := range []struct {
 		name      string
@@ -60,12 +60,17 @@ func TestRefreshReplayCommitsRevocationBeforeAuthenticationError(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				user, current, csrf := activeSessionForTest(t)
 				raw, err := secret.Generate()
-				require.NoError(t, err)
+				if err != nil {
+					t.Fatal(err)
+				}
 				hash, err := secret.Digest(raw)
-				require.NoError(t, err)
+				if err != nil {
+					t.Fatal(err)
+				}
 				used := time.Now().UTC().Add(-tc.age)
 				credential := domain.RefreshCredential{
 					TokenHash: hash,
@@ -85,15 +90,25 @@ func TestRefreshReplayCommitsRevocationBeforeAuthenticationError(t *testing.T) {
 				}
 				tx := &replayTransaction{}
 				service, err := session.NewService(users, sessions, tx, unusedIssuer{})
-				require.NoError(t, err)
+				if err != nil {
+					t.Fatal(err)
+				}
 				_, err = service.Refresh(t.Context(), raw, csrf)
-				require.ErrorIs(t, err, tc.wantErr)
-				require.Equal(t, tc.commit, tx.committed)
-				require.Equal(t, 1, users.getForUpdateCalls)
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("Refresh() error = %v, want %v", err, tc.wantErr)
+				}
+				if tx.committed != tc.commit {
+					t.Fatalf("committed = %v, want %v", tx.committed, tc.commit)
+				}
+				if users.getForUpdateCalls != 1 {
+					t.Fatalf("getForUpdateCalls = %d, want 1", users.getForUpdateCalls)
+				}
 				if tc.age > domain.RefreshReuseWindow {
-					require.Equal(t, []uuid.UUID{current.ID}, sessions.revokedIDs)
-				} else {
-					require.Empty(t, sessions.revokedIDs)
+					if !slices.Equal(sessions.revokedIDs, []uuid.UUID{current.ID}) {
+						t.Fatalf("revokedIDs = %v, want [%s]", sessions.revokedIDs, current.ID)
+					}
+				} else if len(sessions.revokedIDs) != 0 {
+					t.Fatalf("revokedIDs = %v, want empty", sessions.revokedIDs)
 				}
 			})
 		})

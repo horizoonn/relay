@@ -8,6 +8,7 @@ import (
 )
 
 func TestGenerateAndDigest(t *testing.T) {
+	t.Parallel()
 	first, err := Generate()
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +40,7 @@ func TestGenerateAndDigest(t *testing.T) {
 }
 
 func TestDigestRejectsMalformedSecrets(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		secret string

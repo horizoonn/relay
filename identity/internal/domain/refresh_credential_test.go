@@ -8,6 +8,7 @@ import (
 )
 
 func TestRefreshDecision(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	session, err := NewSession(uuid.NewV7(), [32]byte{1}, now.Add(-time.Hour), now.Add(time.Hour))
 	if err != nil {

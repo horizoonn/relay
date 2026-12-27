@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
 	sessioncase "github.com/horizoonn/relay/identity/internal/usecase/session"
@@ -75,17 +76,17 @@ func (r sessionLockRace) awaitFirst(t *testing.T, ctx context.Context, done <-ch
 
 func (r sessionLockRace) releaseAfterLockWait(t *testing.T, ctx context.Context) {
 	t.Helper()
-	var waiting, held uint32
 	select {
-	case waiting = <-r.waitingPID:
+	case <-r.waitingPID:
 	case <-ctx.Done():
 		t.Fatal("second operation did not attempt the account lock")
 	}
+	var held uint32
 	select {
 	case held = <-r.heldPID:
 	case <-ctx.Done():
 		t.Fatal("first operation did not report its PostgreSQL backend")
 	}
-	waitForAccountLock(t, ctx, r.pool, waiting, held)
+	testutil.WaitForBlocked(t, r.pool, int32(held)) //nolint:contextcheck // WaitForBlocked bounds its own query with t.Context()
 	r.release()
 }

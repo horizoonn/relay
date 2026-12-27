@@ -5,7 +5,6 @@ package integration
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	identitylimit "github.com/horizoonn/relay/identity/internal/ratelimit"
@@ -24,20 +24,9 @@ import (
 
 func testPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("RELAY_IDENTITY_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("RELAY_IDENTITY_TEST_DATABASE_URL must point to an isolated migrated Identity database")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { pool.Close(); cancel() })
-	if err := pool.Ping(ctx); err != nil {
-		t.Fatal(err)
-	}
+	pool := testutil.OpenPool(t, "RELAY_IDENTITY_TEST_DATABASE_URL")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
 	return pool, ctx
 }
 
@@ -107,13 +96,12 @@ func TestConcurrentRegistration(t *testing.T) {
 			return repo.CreateUser(ctx, second, "test-phc")
 		})
 	}()
-	var pid uint32
 	select {
-	case pid = <-waitingPID:
+	case <-waitingPID:
 	case <-ctx.Done():
 		t.Fatal("second registration did not reach PostgreSQL")
 	}
-	waitForAccountLock(t, ctx, pool, pid, <-heldPID)
+	testutil.WaitForBlocked(t, pool, int32(<-heldPID))
 	unblock()
 	if firstErr := <-firstDone; firstErr != nil {
 		t.Fatal(firstErr)

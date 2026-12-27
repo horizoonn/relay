@@ -332,9 +332,11 @@ func TestEmailRetryAfterTokenUse(t *testing.T) {
 	var created, expires time.Time
 	if err := f.pool.QueryRow(
 		t.Context(),
-		`SELECT encrypted_payload, prepared_user_id::text, created_at, expires_at
-		 FROM identity.email_jobs
-		 WHERE prepared_user_id = $1`,
+		`
+			SELECT encrypted_payload, prepared_user_id::text, created_at, expires_at
+			FROM identity.email_jobs
+			WHERE prepared_user_id = $1
+		`,
 		registered.ID,
 	).Scan(
 		&payload,
@@ -363,9 +365,12 @@ func TestEmailRetryAfterTokenUse(t *testing.T) {
 
 	if _, err := f.pool.Exec(
 		t.Context(),
-		`INSERT INTO identity.email_jobs (
-		    id, encrypted_payload, prepared_user_id, created_at, expires_at, available_at
-		 ) VALUES ($1, $2, $3, $4, $5, $4)`,
+		`
+			INSERT INTO identity.email_jobs (
+				id, encrypted_payload, prepared_user_id, created_at, expires_at, available_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $4)
+		`,
 		uuid.NewV7(),
 		payload,
 		prepared,

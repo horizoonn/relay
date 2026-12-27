@@ -30,21 +30,25 @@ func deliveryError(operation string, err error) *DeliveryError {
 		Operation: operation,
 		Kind:      "protocol",
 	}
-	var network net.Error
-	var reply *textproto.Error
-	switch {
-	case errors.Is(err, context.Canceled):
+	if errors.Is(err, context.Canceled) {
 		result.Kind = "cancelled"
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+		return result
+	}
+	if network, ok := errors.AsType[net.Error](err); errors.Is(err, context.DeadlineExceeded) || (ok && network.Timeout()) {
 		result.Kind = "timeout"
-	case errors.As(err, &reply):
+		return result
+	}
+	if reply, ok := errors.AsType[*textproto.Error](err); ok {
 		result.Kind = "smtp_rejected"
 		result.permanent = operation == "recipient" && reply.Code >= 500 && reply.Code < 600
-	case operation == "tls":
+		return result
+	}
+	switch operation {
+	case "tls":
 		result.Kind = "tls_failed"
-	case operation == "authentication":
+	case "authentication":
 		result.Kind = "authentication_failed"
-	case operation == "connect":
+	case "connect":
 		result.Kind = "connection_failed"
 	}
 	return result

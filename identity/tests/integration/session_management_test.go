@@ -11,9 +11,9 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"
@@ -314,33 +314,6 @@ func TestRevokeAndRefreshRaceCannotRestoreSession(t *testing.T) {
 	}
 }
 
-func waitForAccountLock(
-	t *testing.T,
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	blocked, blocker uint32,
-) {
-	t.Helper()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	const query = `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-        WHERE pid=$1 AND wait_event_type='Lock' AND $2=ANY(pg_blocking_pids(pid)))`
-	for {
-		var waiting bool
-		if err := pool.QueryRow(ctx, query, blocked, blocker).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("account lock wait was not observed")
-		case <-ticker.C:
-		}
-	}
-}
-
 func TestManagementCallerRace(t *testing.T) {
 	f, ctx := lifecycle(t)
 	tx := postgres.NewTxManager(f.pool)
@@ -365,13 +338,12 @@ func TestManagementCallerRace(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- service.RevokeAll(ctx, f.current.UserID, f.current.ID, f.rawCSRF) }()
-	var pid uint32
 	select {
-	case pid = <-pids:
+	case <-pids:
 	case <-ctx.Done():
 		t.Fatal("management did not attempt the account lock")
 	}
-	waitForAccountLock(t, ctx, f.pool, pid, blocker.Conn().PgConn().PID())
+	testutil.WaitForBlocked(t, f.pool, int32(blocker.Conn().PgConn().PID()))
 	if _, err := blocker.Exec(ctx, `UPDATE identity.sessions SET revoked_at=now() WHERE id=$1`, f.current.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -516,14 +488,13 @@ func TestRevokeAllSerializesWithLogin(t *testing.T) {
 			} else {
 				go doLogin()
 			}
-			var pid uint32
 			select {
-			case pid = <-pids:
+			case <-pids:
 			case <-ctx.Done():
 				t.Fatal("second transaction did not attempt the account lock")
 			}
 			blocker := <-heldPIDs
-			waitForAccountLock(t, ctx, f.pool, pid, blocker)
+			testutil.WaitForBlocked(t, f.pool, int32(blocker))
 			unblock()
 			result := <-loggedIn
 			if result.err != nil {

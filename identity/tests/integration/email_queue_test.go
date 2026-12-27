@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"sync"
 	"testing"
@@ -12,7 +11,7 @@ import (
 	"uuid"
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
-	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
@@ -37,14 +36,7 @@ func (q *failedEmailQueue) CreateEmailJob(ctx context.Context, job email.MailJob
 func TestRegistrationEmailRollback(t *testing.T) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
-	_, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer, err := accessjwt.NewIssuer("email-test", private)
-	if err != nil {
-		t.Fatal(err)
-	}
+	issuer, _ := testutil.NewAccessJWT(t, "email-test")
 	failure := errors.New("email queue transaction failed")
 	repo := identitypg.NewRepository(tx.Executor, time.Second)
 	queue := &failedEmailQueue{

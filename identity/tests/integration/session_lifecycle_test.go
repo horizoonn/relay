@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	identitypg "github.com/horizoonn/relay/identity/internal/repository/postgres"
@@ -37,18 +37,7 @@ func lifecycle(t *testing.T) (lifecycleFixture, context.Context) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
 	repo := identitypg.NewRepository(tx.Executor, 5*time.Second)
-	public, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer, err := accessjwt.NewIssuer("lifecycle", private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := accessjwt.NewVerifier(map[string]ed25519.PublicKey{"lifecycle": public})
-	if err != nil {
-		t.Fatal(err)
-	}
+	issuer, verifier := testutil.NewAccessJWT(t, "lifecycle")
 	service, err := sessioncase.NewService(repo, repo, tx, issuer)
 	if err != nil {
 		t.Fatal(err)

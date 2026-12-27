@@ -10,6 +10,7 @@ import (
 )
 
 func TestHashVerifyAndRehash(t *testing.T) {
+	t.Parallel()
 	first, err := Hash("correct horse battery staple")
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,7 @@ func TestHashVerifyAndRehash(t *testing.T) {
 }
 
 func TestOlderParametersCanBeVerifiedAndRehashed(t *testing.T) {
+	t.Parallel()
 	salt := []byte("sixteen-byte-salt")
 	key := argon2.IDKey([]byte("old password"), salt, 1, 1024, 1, keySize)
 	encoded := "$argon2id$v=19$m=1024,t=1,p=1$" +
@@ -71,6 +73,7 @@ func TestOlderParametersCanBeVerifiedAndRehashed(t *testing.T) {
 }
 
 func TestMalformedHashesFailBeforeArgon2(t *testing.T) {
+	t.Parallel()
 	salt := base64.RawStdEncoding.EncodeToString([]byte("sixteen-byte-salt"))
 	key := base64.RawStdEncoding.EncodeToString(make([]byte, keySize))
 	base := "$argon2id$v=19$m=19456,t=2,p=1$" + salt + "$" + key
@@ -145,7 +148,7 @@ func TestMalformedHashesFailBeforeArgon2(t *testing.T) {
 
 func BenchmarkHash(b *testing.B) {
 	b.ReportAllocs()
-	for range b.N {
+	for b.Loop() {
 		if _, err := Hash("correct horse battery staple"); err != nil {
 			b.Fatal(err)
 		}
@@ -171,7 +174,7 @@ func BenchmarkArgon2Profiles(b *testing.B) {
 	} {
 		b.Run(profile.name, func(b *testing.B) {
 			b.ReportAllocs()
-			for range b.N {
+			for b.Loop() {
 				argon2.IDKey([]byte("correct horse battery staple"), []byte("sixteen-byte-salt"),
 					profile.iterations, profile.memory, 1, keySize)
 			}

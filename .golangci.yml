@@ -55,7 +55,6 @@ linters:
     - perfsprint
     - revive
 
-    - testifylint
     - thelper
     - usetesting
 

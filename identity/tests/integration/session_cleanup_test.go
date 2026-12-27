@@ -183,10 +183,12 @@ func TestCleanupCascadesLongRefreshHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	const insertHistory = `
-        INSERT INTO identity.refresh_credentials (token_hash, session_id, generation, created_at, expires_at, used_at)
-        SELECT sha256(convert_to($1::uuid::text || ':' || n::text, 'UTF8')), $1, n, $2, $3, $3
-        FROM generate_series(1, 8640) AS n
-    `
+		INSERT INTO identity.refresh_credentials (
+			token_hash, session_id, generation, created_at, expires_at, used_at
+		)
+		SELECT sha256(convert_to($1::uuid::text || ':' || n::text, 'UTF8')), $1, n, $2, $3, $3
+		FROM generate_series(1, 8640) AS n
+	`
 	if _, err := f.pool.Exec(ctx, insertHistory, value.ID, value.CreatedAt, value.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}

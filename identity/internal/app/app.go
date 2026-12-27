@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/horizoonn/relay/platform/pkg/httpmetrics"
+	"github.com/horizoonn/relay/platform/pkg/lifecycle"
 )
 
 type App struct {
@@ -40,16 +41,21 @@ func (a *App) HTTPAddress() string {
 	return ""
 }
 
-func (a *App) Run(ctx context.Context) (runErr error) {
+func (a *App) Run(ctx context.Context) error {
+	return lifecycle.Run(ctx, a.shutdownTimeout, a.serve, a.closeResources)
+}
+
+func (a *App) closeResources() error {
 	defer a.pool.Close()
 	if a.redis != nil {
-		defer func() {
-			if err := a.redis.Close(); err != nil {
-				runErr = errors.Join(runErr, fmt.Errorf("close Redis: %w", err))
-			}
-		}()
+		if err := a.redis.Close(); err != nil {
+			return fmt.Errorf("close Redis: %w", err)
+		}
 	}
+	return nil
+}
 
+func (a *App) serve(ctx context.Context) (runErr error) {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.server.Addr)
 	if err != nil {
 		return fmt.Errorf("listen HTTP: %w", err)
@@ -68,9 +74,13 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 	}()
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	var workers sync.WaitGroup
+	drainTimeout := a.shutdownTimeout / 2
 	defer func() {
 		stopWorkers()
-		workers.Wait()
+		if err := lifecycle.WaitWorkers(&workers, drainTimeout); err != nil {
+			a.log.Error("Identity background workers shutdown deadline exceeded", zap.Duration("timeout", drainTimeout))
+			runErr = errors.Join(runErr, err)
+		}
 	}()
 	if a.sessions != nil {
 		workers.Go(func() {
@@ -96,7 +106,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		a.acceptingRequests.Store(false)
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.shutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
 	if err := a.server.Shutdown(shutdownCtx); err != nil {
 		if closeErr := a.server.Close(); closeErr != nil {

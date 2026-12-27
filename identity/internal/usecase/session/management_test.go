@@ -2,12 +2,12 @@ package session_test
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 	"uuid"
-
-	"github.com/stretchr/testify/require"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/secret"
@@ -221,12 +221,16 @@ func TestRevokeSession(t *testing.T) {
 				t.Fatal(newErr)
 			}
 			err := service.Revoke(t.Context(), user.ID, caller.ID, targetID, rawCSRF)
-			require.ErrorIs(t, err, tt.wantErr)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Revoke() error = %v, want %v", err, tt.wantErr)
+			}
 			wantUserCalls := 0
 			if tt.readUser {
 				wantUserCalls = 1
 			}
-			require.Equal(t, wantUserCalls, users.getForUpdateCalls)
+			if users.getForUpdateCalls != wantUserCalls {
+				t.Fatalf("getForUpdateCalls = %d, want %d", users.getForUpdateCalls, wantUserCalls)
+			}
 			var wantLocks []uuid.UUID
 			if tt.readCaller {
 				wantLocks = append(wantLocks, caller.ID)
@@ -234,13 +238,18 @@ func TestRevokeSession(t *testing.T) {
 			if tt.readTarget {
 				wantLocks = append(wantLocks, targetID)
 			}
-			require.Equal(t, wantLocks, sessions.getForUpdateIDs)
+			if !slices.Equal(sessions.getForUpdateIDs, wantLocks) {
+				t.Fatalf("getForUpdateIDs = %v, want %v", sessions.getForUpdateIDs, wantLocks)
+			}
 			if tt.revoke {
-				require.Equal(t, []uuid.UUID{targetID}, sessions.revokedIDs)
-				require.False(t, sessions.revokedAt[0].Before(before))
-				require.False(t, sessions.revokedAt[0].After(time.Now().UTC()))
-			} else {
-				require.Empty(t, sessions.revokedIDs)
+				if !slices.Equal(sessions.revokedIDs, []uuid.UUID{targetID}) {
+					t.Fatalf("revokedIDs = %v, want [%s]", sessions.revokedIDs, targetID)
+				}
+				if sessions.revokedAt[0].Before(before) || sessions.revokedAt[0].After(time.Now().UTC()) {
+					t.Fatalf("revokedAt = %v, want within [%v, now]", sessions.revokedAt[0], before)
+				}
+			} else if len(sessions.revokedIDs) != 0 {
+				t.Fatalf("revokedIDs = %v, want empty", sessions.revokedIDs)
 			}
 		})
 	}
@@ -289,6 +298,7 @@ func TestListParamsValidate(t *testing.T) {
 }
 
 func TestRevokeAll(t *testing.T) {
+	t.Parallel()
 	storageErr := errors.New("session revocation failed")
 	for _, tt := range []struct {
 		name                string
@@ -300,6 +310,7 @@ func TestRevokeAll(t *testing.T) {
 		{name: "revoked caller", callerRevoked: true, wantErr: session.ErrUnauthenticated},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				user, caller, csrf := activeSessionForTest(t)
 				now := time.Now().UTC()
@@ -309,15 +320,29 @@ func TestRevokeAll(t *testing.T) {
 				users := &fakeUserRepo{t: t, user: user, wantUserID: user.ID}
 				sessions := &fakeSessionRepo{t: t, sess: caller, revokeAll: tt.persistErr, wantUserID: user.ID}
 				service, err := session.NewService(users, sessions, directTransaction{}, unusedIssuer{})
-				require.NoError(t, err)
-				require.ErrorIs(t, service.RevokeAll(t.Context(), user.ID, caller.ID, csrf), tt.wantErr)
-				require.Equal(t, 1, users.getForUpdateCalls)
-				require.Equal(t, []uuid.UUID{caller.ID}, sessions.getForUpdateIDs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := service.RevokeAll(t.Context(), user.ID, caller.ID, csrf); !errors.Is(err, tt.wantErr) {
+					t.Fatalf("RevokeAll() error = %v, want %v", err, tt.wantErr)
+				}
+				if users.getForUpdateCalls != 1 {
+					t.Fatalf("getForUpdateCalls = %d, want 1", users.getForUpdateCalls)
+				}
+				if !slices.Equal(sessions.getForUpdateIDs, []uuid.UUID{caller.ID}) {
+					t.Fatalf("getForUpdateIDs = %v, want [%s]", sessions.getForUpdateIDs, caller.ID)
+				}
 				if tt.callerRevoked {
-					require.Equal(t, 0, sessions.revokeAllCalls)
+					if sessions.revokeAllCalls != 0 {
+						t.Fatalf("revokeAllCalls = %d, want 0", sessions.revokeAllCalls)
+					}
 				} else {
-					require.Equal(t, 1, sessions.revokeAllCalls)
-					require.Equal(t, now, sessions.revokeAllAt)
+					if sessions.revokeAllCalls != 1 {
+						t.Fatalf("revokeAllCalls = %d, want 1", sessions.revokeAllCalls)
+					}
+					if !sessions.revokeAllAt.Equal(now) {
+						t.Fatalf("revokeAllAt = %v, want %v", sessions.revokeAllAt, now)
+					}
 				}
 			})
 		})
@@ -325,6 +350,7 @@ func TestRevokeAll(t *testing.T) {
 }
 
 func TestListActive(t *testing.T) {
+	t.Parallel()
 	storageErr := errors.New("session listing failed")
 	for _, tt := range []struct {
 		name       string
@@ -334,6 +360,7 @@ func TestListActive(t *testing.T) {
 		{name: "storage failure", storageErr: storageErr},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				user, caller, _ := activeSessionForTest(t)
 				params := session.ListParams{
@@ -359,18 +386,29 @@ func TestListActive(t *testing.T) {
 				users := &fakeUserRepo{t: t, user: user, wantUserID: user.ID}
 				sessions := &fakeSessionRepo{t: t, sess: caller, page: page, pageErr: tt.storageErr, wantUserID: user.ID}
 				service, err := session.NewService(users, sessions, directTransaction{}, unusedIssuer{})
-				require.NoError(t, err)
+				if err != nil {
+					t.Fatal(err)
+				}
 				got, err := service.ListActive(t.Context(), user.ID, caller.ID, params)
-				require.ErrorIs(t, err, tt.storageErr)
-				require.Equal(t, 1, sessions.getCalls)
-				require.Equal(t, 1, users.getCalls)
-				require.Equal(t, 1, sessions.listActiveCalls)
-				require.Equal(t, time.Now().UTC(), sessions.listActiveAt)
-				require.Equal(t, params, sessions.listActiveParams)
+				if !errors.Is(err, tt.storageErr) {
+					t.Fatalf("ListActive() error = %v, want %v", err, tt.storageErr)
+				}
+				if sessions.getCalls != 1 || users.getCalls != 1 || sessions.listActiveCalls != 1 {
+					t.Fatalf("calls: sessions.get=%d users.get=%d listActive=%d, want 1/1/1",
+						sessions.getCalls, users.getCalls, sessions.listActiveCalls)
+				}
+				if !sessions.listActiveAt.Equal(time.Now().UTC()) {
+					t.Fatalf("listActiveAt = %v, want %v", sessions.listActiveAt, time.Now().UTC())
+				}
+				if !reflect.DeepEqual(sessions.listActiveParams, params) {
+					t.Fatalf("listActiveParams = %+v, want %+v", sessions.listActiveParams, params)
+				}
+				want := page
 				if tt.storageErr != nil {
-					require.Equal(t, session.Page{}, got)
-				} else {
-					require.Equal(t, page, got)
+					want = session.Page{}
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("ListActive() = %+v, want %+v", got, want)
 				}
 			})
 		})

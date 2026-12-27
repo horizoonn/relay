@@ -5,12 +5,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 	"uuid"
-
-	"github.com/stretchr/testify/require"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/secret"
@@ -144,13 +145,21 @@ func newNoticeDelivery(t *testing.T) deliveryFixture {
 	t.Helper()
 	now := time.Now().UTC()
 	user, err := domain.NewUser("user@example.com", now)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cipher, err := email.NewCipher([]byte("unit-delivery-encryption-key-at-least-32-bytes"))
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	plain, err := json.Marshal(map[string]string{"Email": user.Email, "Purpose": "password_changed"})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	encrypted, err := cipher.Seal(plain)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	job := email.MailJob{
 		ID:               uuid.NewV7(),
 		EncryptedPayload: encrypted,
@@ -177,24 +186,43 @@ func newNoticeDelivery(t *testing.T) deliveryFixture {
 		f.sender,
 		"https://relay.example",
 	)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
 func (f deliveryFixture) assertNoticeSent(t *testing.T) {
 	t.Helper()
-	require.Equal(t, 1, f.users.getByEmailCalls)
-	require.Len(t, f.sender.sent, 1)
+	if f.users.getByEmailCalls != 1 {
+		t.Fatalf("getByEmailCalls = %d, want 1", f.users.getByEmailCalls)
+	}
+	if len(f.sender.sent) != 1 {
+		t.Fatalf("sent count = %d, want 1", len(f.sender.sent))
+	}
 	mail := f.sender.sent[0]
-	require.Equal(t, f.job.ID, mail.ID)
-	require.True(t, mail.CreatedAt.Equal(f.job.CreatedAt))
-	require.Equal(t, f.user.Email, mail.To)
-	require.Equal(t, "Your Relay password was changed", mail.Subject)
-	require.Contains(t, mail.Body, "All existing sessions were revoked")
-	require.NotContains(t, mail.Body, "#token=")
+	if mail.ID != f.job.ID {
+		t.Fatalf("mail.ID = %s, want %s", mail.ID, f.job.ID)
+	}
+	if !mail.CreatedAt.Equal(f.job.CreatedAt) {
+		t.Fatalf("mail.CreatedAt = %v, want %v", mail.CreatedAt, f.job.CreatedAt)
+	}
+	if mail.To != f.user.Email {
+		t.Fatalf("mail.To = %q, want %q", mail.To, f.user.Email)
+	}
+	if mail.Subject != "Your Relay password was changed" {
+		t.Fatalf("mail.Subject = %q, want %q", mail.Subject, "Your Relay password was changed")
+	}
+	if !strings.Contains(mail.Body, "All existing sessions were revoked") {
+		t.Fatalf("mail.Body = %q, want notice text", mail.Body)
+	}
+	if strings.Contains(mail.Body, "#token=") {
+		t.Fatalf("mail.Body unexpectedly contains token fragment: %q", mail.Body)
+	}
 }
 
 func TestDeliverOne(t *testing.T) {
+	t.Parallel()
 	temporary := &sendError{}
 	permanent := &sendError{permanent: true}
 	tests := []struct {
@@ -229,22 +257,42 @@ func TestDeliverOne(t *testing.T) {
 				f.sender.err = tt.sendErr
 				now := time.Now().UTC()
 				worked, err := f.delivery.DeliverOne(t.Context())
-				require.True(t, worked)
-				require.Equal(t, []time.Time{now}, f.queue.claimedAt)
+				if !worked {
+					t.Fatal("DeliverOne() worked = false, want true")
+				}
+				if !slices.Equal(f.queue.claimedAt, []time.Time{now}) {
+					t.Fatalf("claimedAt = %v, want [%v]", f.queue.claimedAt, now)
+				}
 				if tt.badPayload {
-					require.ErrorIs(t, err, email.ErrInvalidMailJob)
-					require.Empty(t, f.sender.sent)
+					if !errors.Is(err, email.ErrInvalidMailJob) {
+						t.Fatalf("DeliverOne() error = %v, want %v", err, email.ErrInvalidMailJob)
+					}
+					if len(f.sender.sent) != 0 {
+						t.Fatalf("sent count = %d, want 0", len(f.sender.sent))
+					}
 				} else {
-					require.ErrorIs(t, err, tt.sendErr)
+					if !errors.Is(err, tt.sendErr) {
+						t.Fatalf("DeliverOne() error = %v, want %v", err, tt.sendErr)
+					}
 					f.assertNoticeSent(t)
 				}
 				if tt.retryAfter != 0 {
-					require.Empty(t, f.queue.deleted)
-					require.Equal(t, []email.MailJob{f.job}, f.queue.retriedJobs)
-					require.Equal(t, []time.Time{now.Add(tt.retryAfter)}, f.queue.retriedAt)
+					if len(f.queue.deleted) != 0 {
+						t.Fatalf("deleted = %v, want empty", f.queue.deleted)
+					}
+					if !reflect.DeepEqual(f.queue.retriedJobs, []email.MailJob{f.job}) {
+						t.Fatalf("retriedJobs = %+v, want [%+v]", f.queue.retriedJobs, f.job)
+					}
+					if !slices.Equal(f.queue.retriedAt, []time.Time{now.Add(tt.retryAfter)}) {
+						t.Fatalf("retriedAt = %v, want [%v]", f.queue.retriedAt, now.Add(tt.retryAfter))
+					}
 				} else {
-					require.Empty(t, f.queue.retriedJobs)
-					require.Equal(t, []email.MailJob{f.job}, f.queue.deleted)
+					if len(f.queue.retriedJobs) != 0 {
+						t.Fatalf("retriedJobs = %v, want empty", f.queue.retriedJobs)
+					}
+					if !reflect.DeepEqual(f.queue.deleted, []email.MailJob{f.job}) {
+						t.Fatalf("deleted = %+v, want [%+v]", f.queue.deleted, f.job)
+					}
 				}
 			})
 		})
@@ -252,6 +300,7 @@ func TestDeliverOne(t *testing.T) {
 }
 
 func TestDeliveryQueueErrors(t *testing.T) {
+	t.Parallel()
 	storageErr := errors.New("queue unavailable")
 	temporary := &sendError{}
 	permanent := &sendError{permanent: true}
@@ -266,6 +315,7 @@ func TestDeliveryQueueErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newNoticeDelivery(t)
 				now := time.Now().UTC()
@@ -276,16 +326,22 @@ func TestDeliveryQueueErrors(t *testing.T) {
 					f.queue.deleteErr = storageErr
 				}
 				worked, err := f.delivery.DeliverOne(t.Context())
-				require.True(t, worked)
-				require.ErrorIs(t, err, storageErr)
-				if tt.sendErr != nil {
-					require.ErrorIs(t, err, tt.sendErr)
+				if !worked {
+					t.Fatal("DeliverOne() worked = false, want true")
+				}
+				if !errors.Is(err, storageErr) {
+					t.Fatalf("DeliverOne() error = %v, want %v", err, storageErr)
+				}
+				if tt.sendErr != nil && !errors.Is(err, tt.sendErr) {
+					t.Fatalf("DeliverOne() error = %v, want wrapped %v", err, tt.sendErr)
 				}
 				f.assertNoticeSent(t)
 				if tt.retry {
-					require.Equal(t, []time.Time{now.Add(time.Second)}, f.queue.retriedAt)
-				} else {
-					require.Equal(t, []email.MailJob{f.job}, f.queue.deleted)
+					if !slices.Equal(f.queue.retriedAt, []time.Time{now.Add(time.Second)}) {
+						t.Fatalf("retriedAt = %v, want [%v]", f.queue.retriedAt, now.Add(time.Second))
+					}
+				} else if !reflect.DeepEqual(f.queue.deleted, []email.MailJob{f.job}) {
+					t.Fatalf("deleted = %+v, want [%+v]", f.queue.deleted, f.job)
 				}
 			})
 		})
@@ -293,6 +349,7 @@ func TestDeliveryQueueErrors(t *testing.T) {
 }
 
 func TestDeliveryClaimFailureDoesNotSend(t *testing.T) {
+	t.Parallel()
 	storageErr := errors.New("claim failed")
 	for _, tt := range []struct {
 		name     string
@@ -303,54 +360,84 @@ func TestDeliveryClaimFailureDoesNotSend(t *testing.T) {
 		{name: "storage failure", claimErr: storageErr, wantErr: storageErr},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newNoticeDelivery(t)
 				f.queue.claimErr = tt.claimErr
 				worked, err := f.delivery.DeliverOne(t.Context())
-				require.False(t, worked)
-				require.ErrorIs(t, err, tt.wantErr)
-				require.Empty(t, f.sender.sent)
+				if worked {
+					t.Fatal("DeliverOne() worked = true, want false")
+				}
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("DeliverOne() error = %v, want %v", err, tt.wantErr)
+				}
+				if len(f.sender.sent) != 0 {
+					t.Fatalf("sent count = %d, want 0", len(f.sender.sent))
+				}
 			})
 		})
 	}
 }
 
 func TestDeliveryPreparationRetry(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newNoticeDelivery(t)
 		raw, hash, err := secret.NewPair()
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		plain, err := json.Marshal(map[string]string{
 			"Email":   f.user.Email,
 			"Purpose": string(domain.VerifyEmail),
 			"Token":   raw,
 		})
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		f.job.EncryptedPayload, err = f.cipher.Seal(plain)
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		f.queue.job = f.job
 		failure := errors.New("mark prepared failed")
 		f.queue.prepareErr = failure
 		now := time.Now().UTC()
 		worked, err := f.delivery.DeliverOne(t.Context())
-		require.True(t, worked)
-		require.ErrorIs(t, err, failure)
-		require.Equal(t, 0, f.users.getByEmailCalls)
-		require.Equal(t, 1, f.users.getForUpdateByEmailCalls)
-		require.Equal(t, []domain.AccountToken{{
+		if !worked {
+			t.Fatal("DeliverOne() worked = false, want true")
+		}
+		if !errors.Is(err, failure) {
+			t.Fatalf("DeliverOne() error = %v, want %v", err, failure)
+		}
+		if f.users.getByEmailCalls != 0 || f.users.getForUpdateByEmailCalls != 1 {
+			t.Fatalf("user calls: get=%d getForUpdate=%d, want 0/1",
+				f.users.getByEmailCalls, f.users.getForUpdateByEmailCalls)
+		}
+		wantTokens := []domain.AccountToken{{
 			Hash:      hash,
 			UserID:    f.user.ID,
 			Purpose:   domain.VerifyEmail,
 			CreatedAt: f.job.CreatedAt,
 			ExpiresAt: f.job.ExpiresAt,
-		}}, f.tokens.created)
-		require.Equal(t, []domain.User{f.user}, f.queue.prepared)
-		require.Equal(t, []email.MailJob{f.job}, f.queue.retriedJobs)
-		require.Equal(t, []time.Time{now.Add(time.Second)}, f.queue.retriedAt)
+		}}
+		if !reflect.DeepEqual(f.tokens.created, wantTokens) {
+			t.Fatalf("created tokens = %+v, want %+v", f.tokens.created, wantTokens)
+		}
+		if !reflect.DeepEqual(f.queue.prepared, []domain.User{f.user}) {
+			t.Fatalf("prepared = %+v, want [%+v]", f.queue.prepared, f.user)
+		}
+		if !reflect.DeepEqual(f.queue.retriedJobs, []email.MailJob{f.job}) {
+			t.Fatalf("retriedJobs = %+v, want [%+v]", f.queue.retriedJobs, f.job)
+		}
+		if !slices.Equal(f.queue.retriedAt, []time.Time{now.Add(time.Second)}) {
+			t.Fatalf("retriedAt = %v, want [%v]", f.queue.retriedAt, now.Add(time.Second))
+		}
 	})
 }
 
 func TestDeliveryCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newNoticeDelivery(t)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -358,9 +445,17 @@ func TestDeliveryCancellation(t *testing.T) {
 		f.sender.err = context.Canceled
 		f.sender.onSend = func(context.Context, email.Mail) { cancel() }
 		worked, err := f.delivery.DeliverOne(ctx)
-		require.True(t, worked)
-		require.ErrorIs(t, err, context.Canceled)
-		require.Empty(t, f.queue.deleted)
-		require.Empty(t, f.queue.retriedJobs)
+		if !worked {
+			t.Fatal("DeliverOne() worked = false, want true")
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("DeliverOne() error = %v, want %v", err, context.Canceled)
+		}
+		if len(f.queue.deleted) != 0 {
+			t.Fatalf("deleted = %v, want empty", f.queue.deleted)
+		}
+		if len(f.queue.retriedJobs) != 0 {
+			t.Fatalf("retriedJobs = %v, want empty", f.queue.retriedJobs)
+		}
 	})
 }

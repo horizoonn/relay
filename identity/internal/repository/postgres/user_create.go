@@ -39,8 +39,7 @@ func (r *Repository) CreateUser(
 		account.UpdatedAt,
 		passwordHash,
 	)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_uidx" {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_uidx" {
 		return domain.ErrEmailAlreadyRegistered
 	}
 	if err != nil {

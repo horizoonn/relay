@@ -5,7 +5,6 @@ package integration
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/horizoonn/relay/platform/pkg/postgres"
 	"github.com/horizoonn/relay/platform/pkg/security/accessjwt"
+	"github.com/horizoonn/relay/platform/pkg/testutil"
 
 	"github.com/horizoonn/relay/identity/internal/domain"
 	"github.com/horizoonn/relay/identity/internal/password"
@@ -28,18 +28,7 @@ import (
 
 func authService(t *testing.T, pool *pgxpool.Pool) (*auth.Service, *accessjwt.Verifier) {
 	t.Helper()
-	public, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer, err := accessjwt.NewIssuer("test", private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := accessjwt.NewVerifier(map[string]ed25519.PublicKey{"test": public})
-	if err != nil {
-		t.Fatal(err)
-	}
+	issuer, verifier := testutil.NewAccessJWT(t, "test")
 	tx := postgres.NewTxManager(pool)
 	service, err := auth.NewService(
 		t.Context(),
@@ -248,14 +237,7 @@ func TestLoginRechecksAccountAndCredential(t *testing.T) {
 				entered:    make(chan struct{}),
 				resume:     make(chan struct{}),
 			}
-			_, private, err := ed25519.GenerateKey(nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			issuer, err := accessjwt.NewIssuer("test", private)
-			if err != nil {
-				t.Fatal(err)
-			}
+			issuer, _ := testutil.NewAccessJWT(t, "test")
 			service, err := auth.NewService(
 				t.Context(),
 				users,
@@ -422,14 +404,7 @@ func (tx abortAfterCallback) WithinTransaction(
 func TestLoginTransactionFailure(t *testing.T) {
 	pool, ctx := testPool(t)
 	tx := postgres.NewTxManager(pool)
-	_, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer, err := accessjwt.NewIssuer("test", private)
-	if err != nil {
-		t.Fatal(err)
-	}
+	issuer, _ := testutil.NewAccessJWT(t, "test")
 	failure := errors.New("transaction aborted after callback")
 	service, err := auth.NewService(
 		t.Context(),

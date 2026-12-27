@@ -25,6 +25,7 @@ func (r fakeRow) Scan(dest ...any) error {
 }
 
 func TestScanRejectsInvalidEntities(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	userID := uuid.NewV7()
 	if _, err := scanUser(fakeRow{values: []any{
@@ -65,6 +66,7 @@ func TestScanRejectsInvalidEntities(t *testing.T) {
 }
 
 func TestScanPreservesExpiredRevokedSession(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	hash := make([]byte, 32)
 	hash[0] = 1

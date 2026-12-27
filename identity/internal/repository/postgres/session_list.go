@@ -22,7 +22,7 @@ func (r *Repository) ListActiveSessions(
 		SELECT id, created_at, authenticated_at, last_seen_at, expires_at
 		FROM identity.sessions
 		WHERE user_id = $1 AND revoked_at IS NULL AND created_at <= $2 AND expires_at > $2
-		    AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4))
+			AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4))
 		ORDER BY created_at DESC, id DESC
 		LIMIT $5
 	`

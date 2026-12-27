@@ -78,8 +78,7 @@ func (d *Delivery) DeliverOne(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil {
 		return true, fmt.Errorf("deliver email: %w", ctx.Err())
 	}
-	var failure DeliveryFailure
-	if errors.Is(err, ErrInvalidMailJob) || (errors.As(err, &failure) && failure.Permanent()) {
+	if failure, ok := errors.AsType[DeliveryFailure](err); errors.Is(err, ErrInvalidMailJob) || (ok && failure.Permanent()) {
 		if deleteErr := d.queue.DeleteEmailJob(ctx, job); deleteErr != nil {
 			return true, errors.Join(err, fmt.Errorf("discard email job: %w", deleteErr))
 		}

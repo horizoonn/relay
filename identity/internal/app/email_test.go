@@ -35,6 +35,7 @@ func (d *blockedDelivery) DeliverOne(ctx context.Context) (bool, error) {
 }
 
 func TestEmailWorkerLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{1, 2, 4} {
 		t.Run(strconv.Itoa(count)+" workers", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

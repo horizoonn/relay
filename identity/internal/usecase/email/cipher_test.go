@@ -7,6 +7,7 @@ import (
 )
 
 func TestAuthenticatedEncryption(t *testing.T) {
+	t.Parallel()
 	key := bytes.Repeat([]byte{1}, 32)
 	cipher, err := NewCipher(key)
 	if err != nil {
