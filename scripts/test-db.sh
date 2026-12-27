@@ -42,10 +42,19 @@ export POSTGRES_EXTERNAL_PORT=0
 export KAFKA_BIND_HOST=127.0.0.1
 export KAFKA_EXTERNAL_PORT
 if [[ -z ${KAFKA_EXTERNAL_PORT:-} ]]; then
-  KAFKA_EXTERNAL_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+  KAFKA_EXTERNAL_PORT=$(python3 "$ROOT_DIR/tests/e2e/ports.py")
 fi
 
-test_override=$(mktemp /tmp/relay-db-test.XXXXXX.yml)
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/relay-db-test.XXXXXX")
+test_override="$work_dir/override.yml"
+cleanup() {
+  if [[ -f "$test_override" ]]; then
+    "${COMPOSE[@]}" -f "$test_override" --profile mail down --volumes --remove-orphans || true
+  fi
+  rm -rf "$work_dir"
+}
+trap cleanup EXIT
+
 cat > "$test_override" <<'YAML'
 services:
   mailpit:
@@ -61,12 +70,6 @@ services:
     environment:
       KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
 YAML
-
-cleanup() {
-  "${COMPOSE[@]}" -f "$test_override" --profile mail down --volumes --remove-orphans
-  rm -f "$test_override"
-}
-trap cleanup EXIT
 
 "${COMPOSE[@]}" -f "$test_override" --profile mail up -d --wait --wait-timeout 180 postgres redis mailpit kafka
 "${COMPOSE[@]}" -f "$test_override" --profile mail run --rm db-bootstrap

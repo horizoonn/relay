@@ -6,6 +6,7 @@ import (
 )
 
 func TestNewClientRejectsInvalidOptions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(*Config)
@@ -62,6 +63,7 @@ func TestNewClientRejectsInvalidOptions(t *testing.T) {
 }
 
 func TestNewClientAllowsUnavailableRedisAtStartup(t *testing.T) {
+	t.Parallel()
 	client, err := NewClient(Config{
 		Address:        "127.0.0.1:1",
 		Timeout:        100 * time.Millisecond,

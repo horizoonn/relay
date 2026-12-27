@@ -13,6 +13,7 @@ import (
 )
 
 func TestPanicRecovery(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		handler http.HandlerFunc

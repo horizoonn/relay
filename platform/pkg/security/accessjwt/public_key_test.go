@@ -10,6 +10,7 @@ import (
 )
 
 func TestLoadPublicKey(t *testing.T) {
+	t.Parallel()
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestLoadPrivateKey(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)

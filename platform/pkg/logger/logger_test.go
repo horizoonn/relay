@@ -14,6 +14,7 @@ import (
 )
 
 func TestLoggerPreservesRepeatedEvents(t *testing.T) {
+	t.Parallel()
 	log, err := New(Config{
 		ServiceName: "test",
 	})
@@ -34,6 +35,7 @@ func TestLoggerPreservesRepeatedEvents(t *testing.T) {
 }
 
 func TestLoggerRejectsInvalidConfiguration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		config Config
@@ -61,6 +63,7 @@ func TestLoggerRejectsInvalidConfiguration(t *testing.T) {
 }
 
 func TestErrorFieldsExcludePrivateDetails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		err   error

@@ -7,6 +7,7 @@ import (
 )
 
 func TestNewPoolInvalidURL(t *testing.T) {
+	t.Parallel()
 	cfg := Config{
 		Host:           "bad\nhost",
 		Port:           5432,

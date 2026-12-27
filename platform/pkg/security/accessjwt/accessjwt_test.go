@@ -12,6 +12,7 @@ import (
 )
 
 func TestIssueAndVerify(t *testing.T) {
+	t.Parallel()
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +53,7 @@ func TestIssueAndVerify(t *testing.T) {
 }
 
 func TestVerifierRejectsWrongTokenOrClaims(t *testing.T) {
+	t.Parallel()
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +214,7 @@ func TestVerifierRejectsWrongTokenOrClaims(t *testing.T) {
 }
 
 func TestVerifierKeyRotation(t *testing.T) {
+	t.Parallel()
 	oldPublic, oldPrivate, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -245,6 +248,7 @@ func TestVerifierKeyRotation(t *testing.T) {
 }
 
 func TestIssuerRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -321,6 +325,7 @@ func TestIssuerRejectsInvalidInput(t *testing.T) {
 }
 
 func TestNewIssuerRejectsInvalidConfiguration(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -364,6 +369,7 @@ func TestNewIssuerRejectsInvalidConfiguration(t *testing.T) {
 }
 
 func TestNewVerifierRejectsInvalidConfiguration(t *testing.T) {
+	t.Parallel()
 	public, _, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -400,6 +406,7 @@ func TestNewVerifierRejectsInvalidConfiguration(t *testing.T) {
 }
 
 func TestVerifierRejectsUninitializedReceiver(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		verifier *Verifier
