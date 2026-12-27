@@ -30,8 +30,11 @@ const (
 //
 // ContentDeliveryService permits owner-scoped URL/Text reads by Delivery.
 type ContentDeliveryServiceClient interface {
+	// CheckItem verifies that an Item exists and is owned by owner_id.
 	CheckItem(ctx context.Context, in *CheckItemRequest, opts ...grpc.CallOption) (*CheckItemResponse, error)
+	// GetItemStates returns liveness state for a batch of Item identifiers.
 	GetItemStates(ctx context.Context, in *GetItemStatesRequest, opts ...grpc.CallOption) (*GetItemStatesResponse, error)
+	// GetItemsForOwner returns accessible Item cards owned by owner_id.
 	GetItemsForOwner(ctx context.Context, in *GetItemsForOwnerRequest, opts ...grpc.CallOption) (*GetItemsForOwnerResponse, error)
 }
 
@@ -79,8 +82,11 @@ func (c *contentDeliveryServiceClient) GetItemsForOwner(ctx context.Context, in 
 //
 // ContentDeliveryService permits owner-scoped URL/Text reads by Delivery.
 type ContentDeliveryServiceServer interface {
+	// CheckItem verifies that an Item exists and is owned by owner_id.
 	CheckItem(context.Context, *CheckItemRequest) (*CheckItemResponse, error)
+	// GetItemStates returns liveness state for a batch of Item identifiers.
 	GetItemStates(context.Context, *GetItemStatesRequest) (*GetItemStatesResponse, error)
+	// GetItemsForOwner returns accessible Item cards owned by owner_id.
 	GetItemsForOwner(context.Context, *GetItemsForOwnerRequest) (*GetItemsForOwnerResponse, error)
 	mustEmbedUnimplementedContentDeliveryServiceServer()
 }

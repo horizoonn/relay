@@ -1,0 +1,183 @@
+version: "3"
+
+tasks:
+  test:db:
+    desc: Run integration/component suites on isolated PostgreSQL, Kafka, Redis and Mailpit (SERVICE=all|processing|content|identity|delivery)
+    vars:
+      SERVICE: '{{.SERVICE | default "all"}}'
+      PUBLIC_FETCH: '{{.PUBLIC_FETCH | default "false"}}'
+    deps: [env:init]
+    cmds:
+      - bash "{{.ROOT_DIR}}/scripts/test-db.sh" "{{.SERVICE}}" "{{.PUBLIC_FETCH}}"
+
+  test:e2e:delivery:
+    desc: Run Delivery offline and reconnect scenarios on the isolated HTTPS stack
+    deps: [env:init]
+    cmds:
+      - python3 tests/e2e/identity_test.py --delivery
+
+  test:e2e:
+    desc: Run Identity and Content HTTPS scenarios on isolated Compose stacks
+    deps: [env:init]
+    cmds:
+      - python3 tests/e2e/identity_test.py
+      - python3 tests/e2e/identity_test.py --content
+      - python3 tests/e2e/identity_test.py --account
+
+  test:infra:
+    desc: Run infrastructure bootstrap, migrations, isolation, and proxy checks
+    cmds:
+      - task: compose:test
+      - bash tests/infra/proxy_test.sh
+
+  test:processing:
+    desc: Run Processing DB/component and Compose runtime checks (PUBLIC_FETCH=true for outbound HTTPS)
+    vars:
+      PUBLIC_FETCH: '{{.PUBLIC_FETCH | default "false"}}'
+    cmds:
+      - task: test:db
+        vars: {SERVICE: processing}
+      - task: test:e2e:processing
+        vars: {PUBLIC_FETCH: '{{.PUBLIC_FETCH}}'}
+
+  test:e2e:processing:
+    desc: Verify URL processing on disposable canonical Compose services (PUBLIC_FETCH=true for outbound HTTPS)
+    deps: [env:init]
+    vars:
+      PUBLIC_FETCH: '{{.PUBLIC_FETCH | default "false"}}'
+    cmds:
+      - python3 tests/e2e/processing_test.py {{if eq .PUBLIC_FETCH "true"}}--publicfetch{{end}}
+
+  env:init:
+    desc: Create missing local env files from committed templates
+    cmds:
+      - |
+        set -e
+        for name in core content delivery identity processing; do
+          target="{{.ENVDIR}}/$name.env"
+          template="$target.template"
+          if [ ! -f "$target" ]; then
+            install -m 600 "$template" "$target"
+            echo "Created $target"
+          fi
+          chmod 600 "$target"
+        done
+
+  infra:config:
+    desc: Validate the complete Docker Compose configuration
+    deps: [env:init]
+    cmds:
+      - "{{.COMPOSE}} config --quiet"
+
+  proxy:up:
+    desc: Validate and start the optional HTTPS reverse proxy
+    deps: [infra:config]
+    preconditions:
+      - sh: >-
+          test -s "{{.ROOT_DIR}}/deploy/proxy/certs/server.crt" &&
+          test -s "{{.ROOT_DIR}}/deploy/proxy/certs/server.key"
+        msg: "Missing proxy TLS certificate: see deploy/proxy/README.md"
+    cmds:
+      - "{{.COMPOSE}} run --rm --no-deps nginx nginx -t"
+      - "{{.COMPOSE}} up -d nginx"
+
+  infra:up:
+    desc: Start PostgreSQL, Redis, Kafka, topics, and Kafka UI
+    deps: [infra:config]
+    cmds:
+      - "{{.COMPOSE}} up -d --wait postgres redis kafka"
+      - "{{.COMPOSE}} up --no-log-prefix kafka-init"
+      - "{{.COMPOSE}} up -d --wait kafka-ui"
+
+  db:bootstrap:
+    desc: Idempotently create service databases and roles
+    deps: [infra:config]
+    cmds:
+      - "{{.COMPOSE}} run --rm db-bootstrap"
+
+  db:verify:
+    desc: Verify service role connectivity and isolation
+    deps: [infra:config]
+    cmds:
+      - "{{.COMPOSE}} run --rm --no-deps --entrypoint bash db-bootstrap /bootstrap/verify-isolation.sh"
+
+  migrate:
+    desc: Apply SQL migrations for SERVICE=content|delivery|identity|processing
+    requires:
+      vars: [SERVICE]
+    preconditions:
+      - sh: 'case "{{.SERVICE}}" in content|delivery|identity|processing) exit 0 ;; *) exit 1 ;; esac'
+        msg: "SERVICE must be one of: content, delivery, identity, processing"
+    cmds:
+      - "{{.COMPOSE}} run --rm --no-deps --build {{.SERVICE}}-migrate"
+
+  migrate:all:
+    desc: Apply SQL migrations for all services
+    cmds:
+      - task: migrate
+        vars: {SERVICE: content}
+      - task: migrate
+        vars: {SERVICE: delivery}
+      - task: migrate
+        vars: {SERVICE: identity}
+      - task: migrate
+        vars: {SERVICE: processing}
+
+  stack:up:
+    desc: Start infrastructure, bootstrap databases, and apply migrations
+    cmds:
+      - task: infra:up
+      - task: db:bootstrap
+      - task: migrate:all
+      - task: db:verify
+
+  identity:up:
+    desc: Start local Identity with Mailpit for registration and password recovery
+    deps: [infra:config]
+    cmds:
+      - "{{.COMPOSE}} --profile mail up -d --build --wait --wait-timeout 180 identity mailpit"
+
+  workflow:up:
+    desc: Build and start Processing and Delivery with authenticated Content gRPC
+    deps: [env:init]
+    vars:
+      WORKFLOW_CMD: >-
+        {{.WORKFLOW_COMPOSE | default .COMPOSE}} -f "{{.ROOT_DIR}}/deploy/compose/processing/local.yml"
+        -f "{{.ROOT_DIR}}/deploy/compose/delivery/local.yml"
+        --profile processing --profile delivery
+    cmds:
+      - "{{.WORKFLOW_CMD}} config --quiet"
+      - "{{.WORKFLOW_CMD}} up -d --build --wait --wait-timeout 180 redis content processing delivery"
+
+  monitoring:up:
+    desc: Start Prometheus for the local Relay stack
+    deps: [infra:config]
+    cmds:
+      - "{{.COMPOSE}} up -d prometheus"
+
+  infra:down:
+    desc: Stop the local stack without deleting persisted data
+    deps: [env:init]
+    cmds:
+      - "{{.COMPOSE}} --profile gateway --profile mail --profile processing --profile delivery --profile monitoring down --remove-orphans"
+
+  compose:test:
+    desc: Start an isolated stack and verify bootstrap and migrations twice
+    deps: [env:init]
+    cmds:
+      - |
+        set -e
+        export COMPOSE_PROJECT_NAME="relay-ci-${GITHUB_RUN_ID:-local}-$$"
+        export POSTGRES_EXTERNAL_PORT="${POSTGRES_EXTERNAL_PORT:-0}"
+        export KAFKA_UI_PORT="${KAFKA_UI_PORT:-0}"
+        cleanup() {
+          {{.COMPOSE}} down --volumes --remove-orphans
+        }
+        trap cleanup EXIT
+
+        task infra:up
+        task db:bootstrap
+        task migrate:all
+        task db:bootstrap
+        task migrate:all
+        task db:verify
